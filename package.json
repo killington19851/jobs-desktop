@@ -1,0 +1,61 @@
+{
+  "name": "xelyon-jobs",
+  "productName": "Jobs",
+  "version": "0.1.0",
+  "description": "Jobs by Xelyon: hand your work to Xelyon's digital workers and follow it, from your desktop.",
+  "author": "Xelyon (Justin Boger)",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --universal --publish never",
+    "dist:linux": "electron-builder --linux AppImage --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "uk.co.xelyon.jobs",
+    "productName": "Jobs",
+    "copyright": "Xelyon, a trading name of Justin Boger",
+    "files": [
+      "main.js",
+      "preload.js",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false,
+      "artifactName": "Jobs-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Jobs",
+      "uninstallDisplayName": "Jobs by Xelyon"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.business",
+      "target": [
+        "dmg"
+      ],
+      "artifactName": "Jobs-Mac.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Office"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/killington19851/jobs-desktop.git"
+  }
+}

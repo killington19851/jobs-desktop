@@ -1,0 +1,57 @@
+# Builds Jobs for Windows and Mac and publishes them as a GitHub Release.
+# Runs on every push to main, or by hand: Actions → "Build and publish Jobs" → Run workflow.
+# The website links to the newest release, which always has the same two files:
+#   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Setup.exe
+#   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Mac.dmg
+# No secrets needed: GitHub's own token publishes the release. The installers aren't code-signed yet,
+# so Windows and Mac show a warning the first time they're opened.
+name: Build and publish Jobs
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+            file: Jobs-Setup.exe
+          - os: macos-latest
+            script: dist:mac
+            file: Jobs-Mac.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+      - run: npm run ${{ matrix.script }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la out
+          gh release create "v0.1.${{ github.run_number }}" out/Jobs-Setup.exe out/Jobs-Mac.dmg \
+            --repo "${{ github.repository }}" --title "Jobs 0.1.${{ github.run_number }}" --latest \
+            --notes "Jobs by Xelyon for Windows and Mac. Download it from your Your jobs page on the Xelyon website."

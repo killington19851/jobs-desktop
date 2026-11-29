@@ -1,0 +1,99 @@
+// Jobs by Xelyon: the desktop app. It opens the live Your jobs page in its own window (so it's always up to date),
+// shows notifications, and can watch ONE folder the customer chooses: new files put there are offered as a job.
+// It never reads anything outside that folder, never runs anything it receives, and can't control the computer.
+const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Tray, Menu, nativeImage } = require("electron");
+const fs = require("fs");
+const path = require("path");
+
+const SITE = process.env.JOBS_SITE || "https://founder-eightfold-ai.lovable.app";   // the Xelyon site; Your jobs lives at /jobs
+const START = `${SITE}/jobs?app=1&desktop=1`;
+const OK_EXT = /\.(pdf|png|jpe?g|gif|webp|heic|docx?|xlsx?|csv|txt|pptx?|odt|ods|rtf)$/i;
+const MAX_FILE = 10 * 1024 * 1024;
+const SETTINGS = () => path.join(app.getPath("userData"), "settings.json");
+const load = () => { try { return JSON.parse(fs.readFileSync(SETTINGS(), "utf8")); } catch { return {}; } };
+const save = (s) => { try { fs.writeFileSync(SETTINGS(), JSON.stringify(s, null, 2)); } catch { /* fine */ } };
+
+let win = null, tray = null, watcher = null, quitting = false;
+const seen = new Set();
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1100, height: 820, minWidth: 380, minHeight: 500, title: "Jobs", backgroundColor: "#f8f5ef",
+    icon: path.join(__dirname, "build", "icon.png"),
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.removeMenu();
+  win.loadURL(START);
+  // Only the Xelyon site opens inside the app; every other link opens in the normal browser.
+  const inside = (url) => url.startsWith(SITE + "/");
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (!inside(url)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
+  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(["notifications", "clipboard-sanitized-write"].includes(perm)));
+  // Closing the window keeps Jobs in the tray so notifications still arrive; Quit from the tray ends it.
+  win.on("close", (e) => { if (!quitting && tray) { e.preventDefault(); win.hide(); } });
+}
+
+function show() { if (!win) createWindow(); win.show(); win.focus(); }
+
+function startWatching(folder) {
+  if (watcher) { watcher.close(); watcher = null; }
+  seen.clear();
+  if (!folder || !fs.existsSync(folder)) return;
+  for (const f of fs.readdirSync(folder)) seen.add(f);   // only files added from now on
+  watcher = fs.watch(folder, (_ev, name) => {
+    if (!name || seen.has(name) || name.startsWith(".") || name.startsWith("~$")) return;
+    setTimeout(() => {   // give the file a moment to finish copying
+      const full = path.join(folder, name);
+      try {
+        const st = fs.statSync(full);
+        if (!st.isFile() || !OK_EXT.test(name) || st.size === 0 || st.size > MAX_FILE) return;
+        seen.add(name);
+        win?.webContents.send("jobs:folder-file", { name, size: st.size });
+        new Notification({ title: "New file in your Jobs folder", body: `${name}: open Jobs to hand it to us.` }).show();
+      } catch { /* the file went away */ }
+    }, 1500);
+  });
+}
+
+ipcMain.handle("jobs:notify", (_e, title, body) => {
+  const n = new Notification({ title: String(title || "Jobs").slice(0, 80), body: String(body || "").slice(0, 200) });
+  n.on("click", show); n.show(); return true;
+});
+ipcMain.handle("jobs:folder", () => load().folder || null);
+ipcMain.handle("jobs:pick-folder", async () => {
+  const r = await dialog.showOpenDialog(win, { title: "Choose the folder Jobs can watch", properties: ["openDirectory", "createDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const s = load(); s.folder = r.filePaths[0]; save(s); startWatching(s.folder); return s.folder;
+});
+ipcMain.handle("jobs:forget-folder", () => { const s = load(); delete s.folder; save(s); startWatching(null); return true; });
+// Read a file the page asks for, but only one that sits directly in the chosen folder.
+ipcMain.handle("jobs:read-file", (_e, name) => {
+  const folder = load().folder;
+  if (!folder || typeof name !== "string" || name.includes("/") || name.includes("\\") || name.startsWith(".")) return null;
+  const full = path.join(folder, name);
+  if (path.dirname(full) !== path.resolve(folder) || !OK_EXT.test(name)) return null;
+  try { const st = fs.statSync(full); if (!st.isFile() || st.size > MAX_FILE) return null; return fs.readFileSync(full); } catch { return null; }
+});
+ipcMain.handle("jobs:open-folder", () => { const f = load().folder; if (f) shell.openPath(f); return !!f; });
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", show);
+  app.setAppUserModelId("uk.co.xelyon.jobs");
+  app.whenReady().then(() => {
+    createWindow();
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "build", "icon.png")).resize({ width: 16, height: 16 }));
+    tray.setToolTip("Jobs by Xelyon");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Open Jobs", click: show },
+      { label: "Open my Jobs folder", click: () => { const f = load().folder; if (f) shell.openPath(f); else show(); } },
+      { type: "separator" },
+      { label: "Quit Jobs", click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on("click", show);
+    startWatching(load().folder);
+  });
+  app.on("activate", show);
+  app.on("before-quit", () => { quitting = true; });
+  app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+}
