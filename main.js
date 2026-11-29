@@ -102,6 +102,7 @@ ipcMain.handle("jobs:read-file", (_e, name) => {
 ipcMain.handle("jobs:open-folder", () => { const f = load().folder; if (f) shell.openPath(f); return !!f; });
 
 // Updates (Windows): new versions download quietly from the GitHub releases and install when Jobs restarts.
+// The Microsoft Store copy is updated by the Store instead.
 // (Mac needs a code-signed app to update itself; until then Mac users download the new version.)
 function restartToUpdate() { quitting = true; autoUpdater.quitAndInstall(true, true); }
 function trayMenu() {
@@ -115,7 +116,7 @@ function trayMenu() {
   ]));
 }
 function startUpdates() {
-  if (process.platform !== "win32" || !app.isPackaged) return;
+  if (process.platform !== "win32" || !app.isPackaged || process.windowsStore) return;   // the Store updates its own copy
   autoUpdater.autoDownload = true; autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on("update-downloaded", (info) => {
     if (updateReady) return;
