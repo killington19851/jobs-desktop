@@ -51,7 +51,11 @@
       "target": [
         "dmg"
       ],
-      "artifactName": "Jobs-Mac.${ext}"
+      "artifactName": "Jobs-Mac.${ext}",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "So you can talk to Jobs on a call.",
+        "NSCameraUsageDescription": "So you can show Jobs things on a call."
+      }
     },
     "linux": {
       "icon": "build/icon.png",

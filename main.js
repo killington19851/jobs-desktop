@@ -1,7 +1,9 @@
 // Jobs by Xelyon: the desktop app. It opens the live Your jobs page in its own window (so it's always up to date),
 // shows notifications, and can watch ONE folder the customer chooses: new files put there are offered as a job.
 // It never reads anything outside that folder, never runs anything it receives, and can't control the computer.
-const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Tray, Menu, nativeImage } = require("electron");
+// On a call with Jobs it can use the microphone and camera, and share a screen or window the customer picks, only for the
+// Xelyon site and only while they're sharing (Jobs sees a still picture each time they speak).
+const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Tray, Menu, nativeImage, desktopCapturer } = require("electron");
 const fs = require("fs");
 const path = require("path");
 
@@ -28,7 +30,24 @@ function createWindow() {
   const inside = (url) => url.startsWith(SITE + "/");
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (!inside(url)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
-  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(["notifications", "clipboard-sanitized-write"].includes(perm)));
+  const ours = (u) => typeof u === "string" && u.startsWith(SITE + "/");
+  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb, details) =>
+    cb(["notifications", "clipboard-sanitized-write"].includes(perm) || (["media", "display-capture"].includes(perm) && ours(details?.requestingUrl))));
+  win.webContents.session.setPermissionCheckHandler((_wc, perm, origin) => ["media", "notifications"].includes(perm) ? ours((origin || "") + "/") : false);
+  // "Share screen" on a call: the customer picks the whole screen or one window; nothing is shared until they choose
+  win.webContents.session.setDisplayMediaRequestHandler(async (req, cb) => {
+    try {
+      if (!ours(req.frame?.url || "")) return cb({});
+      const sources = (await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 } }))
+        .filter((s) => !/^Jobs$/.test(s.name)).slice(0, 9);
+      if (!sources.length) return cb({});
+      const names = sources.map((s, i) => (s.id.startsWith("screen") ? (sources.filter((x) => x.id.startsWith("screen")).length > 1 ? `Whole screen ${i + 1}` : "Whole screen") : s.name.slice(0, 60)));
+      const r = await dialog.showMessageBox(win, { type: "question", title: "Share with Jobs", message: "What would you like to show Jobs?",
+        detail: "Jobs sees a still picture each time you speak, until you stop sharing.", buttons: [...names, "Cancel"], cancelId: names.length, noLink: true });
+      if (r.response >= sources.length) return cb({});
+      cb({ video: sources[r.response] });
+    } catch { cb({}); }
+  }, { useSystemPicker: true });
   // Closing the window keeps Jobs in the tray so notifications still arrive; Quit from the tray ends it.
   win.on("close", (e) => { if (!quitting && tray) { e.preventDefault(); win.hide(); } });
 }
