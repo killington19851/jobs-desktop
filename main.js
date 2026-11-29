@@ -4,6 +4,7 @@
 // On a call with Jobs it can use the microphone and camera, and share a screen or window the customer picks, only for the
 // Xelyon site and only while they're sharing (Jobs sees a still picture each time they speak).
 const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Tray, Menu, nativeImage, desktopCapturer } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const fs = require("fs");
 const path = require("path");
 
@@ -15,7 +16,7 @@ const SETTINGS = () => path.join(app.getPath("userData"), "settings.json");
 const load = () => { try { return JSON.parse(fs.readFileSync(SETTINGS(), "utf8")); } catch { return {}; } };
 const save = (s) => { try { fs.writeFileSync(SETTINGS(), JSON.stringify(s, null, 2)); } catch { /* fine */ } };
 
-let win = null, tray = null, watcher = null, quitting = false;
+let win = null, tray = null, watcher = null, quitting = false, updateReady = false;
 const seen = new Set();
 
 function createWindow() {
@@ -25,6 +26,10 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.removeMenu();
+  // Ctrl+R / Cmd+R / F5 reloads the page, to pick up website changes without quitting
+  win.webContents.on("before-input-event", (e, input) => {
+    if (input.type === "keyDown" && (input.key === "F5" || ((input.control || input.meta) && input.key.toLowerCase() === "r"))) { e.preventDefault(); win.webContents.reload(); }
+  });
   win.loadURL(START);
   // Only the Xelyon site opens inside the app; every other link opens in the normal browser.
   const inside = (url) => url.startsWith(SITE + "/");
@@ -95,6 +100,33 @@ ipcMain.handle("jobs:read-file", (_e, name) => {
 });
 ipcMain.handle("jobs:open-folder", () => { const f = load().folder; if (f) shell.openPath(f); return !!f; });
 
+// Updates (Windows): new versions download quietly from the GitHub releases and install when Jobs restarts.
+// (Mac needs a code-signed app to update itself; until then Mac users download the new version.)
+function restartToUpdate() { quitting = true; autoUpdater.quitAndInstall(true, true); }
+function trayMenu() {
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open Jobs", click: show },
+    { label: "Reload", click: () => { show(); win?.webContents.reload(); } },
+    { label: "Open my Jobs folder", click: () => { const f = load().folder; if (f) shell.openPath(f); else show(); } },
+    ...(updateReady ? [{ type: "separator" }, { label: "Restart to update Jobs", click: restartToUpdate }] : []),
+    { type: "separator" },
+    { label: "Quit Jobs", click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+function startUpdates() {
+  if (process.platform !== "win32" || !app.isPackaged) return;
+  autoUpdater.autoDownload = true; autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("update-downloaded", (info) => {
+    if (updateReady) return;
+    updateReady = true; trayMenu();
+    const n = new Notification({ title: "A new version of Jobs is ready", body: `Click to restart Jobs and update to ${info?.version || "the new version"}. Or it updates next time Jobs starts.` });
+    n.on("click", restartToUpdate); n.show();
+  });
+  autoUpdater.on("error", () => { /* offline or GitHub busy: try again later */ });
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 10_000); setInterval(check, 4 * 3600_000);
+}
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", show);
@@ -103,14 +135,10 @@ else {
     createWindow();
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "build", "icon.png")).resize({ width: 16, height: 16 }));
     tray.setToolTip("Jobs by Xelyon");
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: "Open Jobs", click: show },
-      { label: "Open my Jobs folder", click: () => { const f = load().folder; if (f) shell.openPath(f); else show(); } },
-      { type: "separator" },
-      { label: "Quit Jobs", click: () => { quitting = true; app.quit(); } },
-    ]));
+    trayMenu();
     tray.on("click", show);
     startWatching(load().folder);
+    startUpdates();
   });
   app.on("activate", show);
   app.on("before-quit", () => { quitting = true; });

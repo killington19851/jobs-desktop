@@ -4,7 +4,7 @@
 #   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Setup.exe
 #   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Mac.dmg
 # No secrets needed: GitHub's own token publishes the release. The installers aren't code-signed yet,
-# so Windows and Mac show a warning the first time they're opened.
+# so Windows and Mac show a warning the first time they're opened. Windows copies update themselves from these releases.
 name: Build and publish Jobs
 on:
   push:
@@ -35,7 +35,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.file }}
-          path: dist/${{ matrix.file }}
+          path: |
+            dist/${{ matrix.file }}
+            dist/latest*.yml
+            dist/*.blockmap
           if-no-files-found: error
   publish:
     needs: build
@@ -52,6 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la out
-          gh release create "v0.1.${{ github.run_number }}" out/Jobs-Setup.exe out/Jobs-Mac.dmg \
+          # latest.yml and the .blockmap let the Windows app find and download updates by itself
+          gh release create "v0.1.${{ github.run_number }}" out/Jobs-Setup.exe out/Jobs-Mac.dmg out/latest*.yml out/*.blockmap \
             --repo "${{ github.repository }}" --title "Jobs 0.1.${{ github.run_number }}" --latest \
             --notes "Jobs by Xelyon for Windows and Mac. Download it from your Your jobs page on the Xelyon website."

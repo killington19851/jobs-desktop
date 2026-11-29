@@ -60,10 +60,21 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Office"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "killington19851",
+        "repo": "jobs-desktop",
+        "releaseType": "release"
+      }
+    ]
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/killington19851/jobs-desktop.git"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
