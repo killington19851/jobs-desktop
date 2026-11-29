@@ -83,6 +83,7 @@ ipcMain.handle("jobs:notify", (_e, title, body) => {
   const n = new Notification({ title: String(title || "Jobs").slice(0, 80), body: String(body || "").slice(0, 200) });
   n.on("click", show); n.show(); return true;
 });
+ipcMain.handle("jobs:version", () => app.getVersion());
 ipcMain.handle("jobs:folder", () => load().folder || null);
 ipcMain.handle("jobs:pick-folder", async () => {
   const r = await dialog.showOpenDialog(win, { title: "Choose the folder Jobs can watch", properties: ["openDirectory", "createDirectory"] });
@@ -134,7 +135,7 @@ else {
   app.whenReady().then(() => {
     createWindow();
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "build", "icon.png")).resize({ width: 16, height: 16 }));
-    tray.setToolTip("Jobs by Xelyon");
+    tray.setToolTip(`Jobs by Xelyon ${app.getVersion()}`);
     trayMenu();
     tray.on("click", show);
     startWatching(load().folder);

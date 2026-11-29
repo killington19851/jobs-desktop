@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("jobsDesktop", {
   notify: (title, body) => ipcRenderer.invoke("jobs:notify", title, body),
+  version: () => ipcRenderer.invoke("jobs:version"),
   folder: () => ipcRenderer.invoke("jobs:folder"),
   pickFolder: () => ipcRenderer.invoke("jobs:pick-folder"),
   forgetFolder: () => ipcRenderer.invoke("jobs:forget-folder"),
