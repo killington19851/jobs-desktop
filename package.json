@@ -11,7 +11,8 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
     "dist:mac": "electron-builder --mac dmg --universal --publish never",
-    "dist:linux": "electron-builder --linux AppImage --publish never"
+    "dist:linux": "electron-builder --linux AppImage --publish never",
+    "dist:store": "electron-builder --win appx --x64 --publish never"
   },
   "devDependencies": {
     "electron": "33.2.1",
@@ -68,7 +69,20 @@
         "repo": "jobs-desktop",
         "releaseType": "release"
       }
-    ]
+    ],
+    "appx": {
+      "identityName": "Killington1985.JobsbyXelyon",
+      "publisher": "CN=43BDF58D-AAA6-440E-90DD-E54A06D91B47",
+      "publisherDisplayName": "Killington1985",
+      "applicationId": "JobsbyXelyon",
+      "displayName": "Jobs by Xelyon",
+      "backgroundColor": "#f8f5ef",
+      "languages": [
+        "en-GB"
+      ],
+      "showNameOnTiles": true,
+      "artifactName": "Jobs-Store.${ext}"
+    }
   },
   "repository": {
     "type": "git",
