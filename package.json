@@ -36,8 +36,12 @@
       "artifactName": "Jobs-Setup.${ext}"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
       "shortcutName": "Jobs",
       "uninstallDisplayName": "Jobs by Xelyon"
     },
