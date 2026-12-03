@@ -22,7 +22,8 @@ const seen = new Set();
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 820, minWidth: 380, minHeight: 500, title: "Jobs", backgroundColor: "#f8f5ef",
-    icon: path.join(__dirname, "build", "icon.png"),
+    // a bold "J" at taskbar and title-bar sizes, the full "Jobs" when larger (3 Dec)
+    icon: path.join(__dirname, "build", process.platform === "win32" ? "icon.ico" : "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.removeMenu();
@@ -135,7 +136,7 @@ else {
   app.setAppUserModelId("uk.co.xelyon.jobs");
   app.whenReady().then(() => {
     createWindow();
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "build", "icon.png")).resize({ width: 16, height: 16 }));
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "build", "tray.png")).resize({ width: 16, height: 16 }));
     tray.setToolTip(`Jobs by Xelyon ${app.getVersion()}`);
     trayMenu();
     tray.on("click", show);

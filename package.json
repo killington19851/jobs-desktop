@@ -25,14 +25,16 @@
     "files": [
       "main.js",
       "preload.js",
-      "build/icon.png"
+      "build/icon.png",
+      "build/icon.ico",
+      "build/tray.png"
     ],
     "directories": {
       "output": "dist",
       "buildResources": "build"
     },
     "win": {
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "signAndEditExecutable": false,
       "artifactName": "Jobs-Setup.${ext}"
     },
