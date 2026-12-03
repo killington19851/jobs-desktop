@@ -8,7 +8,7 @@ const { autoUpdater } = require("electron-updater");
 const fs = require("fs");
 const path = require("path");
 
-const SITE = process.env.JOBS_SITE || "https://founder-eightfold-ai.lovable.app";   // the Xelyon site; Your jobs lives at /jobs
+const SITE = process.env.JOBS_SITE || "https://xelyon.co.uk";   // the Xelyon site (3 Dec: was the old Lovable address); Your jobs lives at /jobs
 const START = `${SITE}/jobs?app=1&desktop=1`;
 const OK_EXT = /\.(pdf|png|jpe?g|gif|webp|heic|docx?|xlsx?|csv|txt|pptx?|odt|ods|rtf)$/i;
 const MAX_FILE = 10 * 1024 * 1024;
