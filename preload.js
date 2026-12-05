@@ -1,4 +1,4 @@
-// The only things the Your jobs page can ask the desktop app for. No file system, no commands.
+// The only things the Your jobs page can ask the desktop app for. No commands; files only in folders the customer added.
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("jobsDesktop", {
   notify: (title, body) => ipcRenderer.invoke("jobs:notify", title, body),
@@ -9,4 +9,12 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   openFolder: () => ipcRenderer.invoke("jobs:open-folder"),
   readFile: (name) => ipcRenderer.invoke("jobs:read-file", name),
   onFolderFile: (cb) => ipcRenderer.on("jobs:folder-file", (_e, f) => cb(f)),
+  // 5 Dec: this computer's name, folders the customer lets Jobs use, and saving through the Save window
+  machine: () => ipcRenderer.invoke("jobs:machine"),
+  folders: () => ipcRenderer.invoke("jobs:folders"),
+  addFolder: () => ipcRenderer.invoke("jobs:add-folder"),
+  removeFolder: (id) => ipcRenderer.invoke("jobs:remove-folder", id),
+  listFolder: (id, rel) => ipcRenderer.invoke("jobs:list-folder", id, rel),
+  readFrom: (id, rel) => ipcRenderer.invoke("jobs:read-from", id, rel),
+  saveFile: (name, bytes) => ipcRenderer.invoke("jobs:save-file", name, bytes),
 });

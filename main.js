@@ -1,12 +1,15 @@
 // Jobs by Xelyon: the desktop app. It opens the live Your jobs page in its own window (so it's always up to date),
 // shows notifications, and can watch ONE folder the customer chooses: new files put there are offered as a job.
 // It never reads anything outside that folder, never runs anything it receives, and can't control the computer.
+// 5 Dec: it can also list and read files in other folders the customer adds (Jobs → Apps and extensions → Your folders, or
+// the chat's + menu), and saves what Jobs made only through the computer's own Save window.
 // On a call with Jobs it can use the microphone and camera, and share a screen or window the customer picks, only for the
 // Xelyon site and only while they're sharing (Jobs sees a still picture each time they speak).
 const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Tray, Menu, nativeImage, desktopCapturer } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 
 const SITE = process.env.JOBS_SITE || "https://xelyon.co.uk";   // the Xelyon site (3 Dec: was the old Lovable address); Your jobs lives at /jobs
 const START = `${SITE}/jobs?app=1&desktop=1`;
@@ -101,6 +104,63 @@ ipcMain.handle("jobs:read-file", (_e, name) => {
   try { const st = fs.statSync(full); if (!st.isFile() || st.size > MAX_FILE) return null; return fs.readFileSync(full); } catch { return null; }
 });
 ipcMain.handle("jobs:open-folder", () => { const f = load().folder; if (f) shell.openPath(f); return !!f; });
+
+// ---- 5 Dec: which computer this is, folders Jobs may use, and saving what Jobs made ----
+// Jobs can look inside, and read files from, only folders the customer added here. It never writes on its own: saving
+// always opens the computer's own Save window, so the customer picks the place and the name. Nothing outside the added
+// folders is listed or read, hidden files are skipped, and nothing it reads is ever run.
+const PLATFORM = process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "Mac" : "Linux";
+ipcMain.handle("jobs:machine", () => ({ name: os.hostname().replace(/\.local$/, "").slice(0, 60), os: PLATFORM }));
+function folderList() {
+  const s = load(); let list = Array.isArray(s.folders) ? s.folders : [];
+  if (s.folder && !list.some((f) => f.path === s.folder)) list = [{ id: "jobs", path: s.folder, name: path.basename(s.folder), watched: true }, ...list];
+  return list.filter((f) => f && f.path && fs.existsSync(f.path));
+}
+function rootOf(id) { return folderList().find((f) => f.id === id) || null; }
+// a path inside an added folder, or null (no "..", no links out, no hidden parts)
+function inside(id, rel) {
+  const f = rootOf(String(id || "")); if (!f) return null;
+  const parts = String(rel || "").split(/[\\/]+/).filter(Boolean);
+  if (parts.some((p) => p === ".." || p.startsWith("."))) return null;
+  const root = fs.realpathSync(f.path), full = path.resolve(root, ...parts);
+  let real; try { real = fs.realpathSync(full); } catch { return null; }
+  if (real !== root && !real.startsWith(root + path.sep)) return null;
+  return real;
+}
+ipcMain.handle("jobs:folders", () => folderList().map((f) => ({ id: f.id, name: f.name, path: f.path, watched: !!f.watched })));
+ipcMain.handle("jobs:add-folder", async () => {
+  const r = await dialog.showOpenDialog(win, { title: "Choose a folder Jobs can use", buttonLabel: "Let Jobs use this folder", properties: ["openDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = r.filePaths[0], home = os.homedir();
+  if (p === home || p === path.parse(p).root) { await dialog.showMessageBox(win, { type: "info", message: "Choose a smaller folder", detail: "For your safety Jobs can't use your whole home folder or drive. Pick the folder with the files you want to work on." }); return null; }
+  const s = load(); const list = Array.isArray(s.folders) ? s.folders : [];
+  if (list.some((f) => f.path === p) || s.folder === p) return { id: (list.find((f) => f.path === p) || { id: "jobs" }).id, name: path.basename(p), path: p };
+  const f = { id: `f${Date.now().toString(36)}`, path: p, name: path.basename(p) };
+  s.folders = [...list, f].slice(-12); save(s); return f;
+});
+ipcMain.handle("jobs:remove-folder", (_e, id) => {
+  const s = load(); if (id === "jobs") { delete s.folder; startWatching(null); } else s.folders = (s.folders || []).filter((f) => f.id !== id);
+  save(s); return true;
+});
+ipcMain.handle("jobs:list-folder", (_e, id, rel) => {
+  const dir = inside(id, rel); if (!dir) return null;
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => !d.name.startsWith(".") && !d.name.startsWith("~$") && (d.isDirectory() || (d.isFile() && OK_EXT.test(d.name))))
+      .slice(0, 400).map((d) => { let size = 0, mtime = 0; try { const st = fs.statSync(path.join(dir, d.name)); size = st.size; mtime = st.mtimeMs; } catch { /* fine */ } return { name: d.name, dir: d.isDirectory(), size, mtime }; })
+      .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+  } catch { return null; }
+});
+ipcMain.handle("jobs:read-from", (_e, id, rel) => {
+  const full = inside(id, rel); if (!full || !OK_EXT.test(full)) return null;
+  try { const st = fs.statSync(full); if (!st.isFile() || st.size > MAX_FILE) return null; return { name: path.basename(full), bytes: fs.readFileSync(full) }; } catch { return null; }
+});
+ipcMain.handle("jobs:save-file", async (_e, name, bytes) => {
+  const clean = String(name || "file").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 120) || "file";
+  const first = folderList()[0];
+  const r = await dialog.showSaveDialog(win, { title: "Save what Jobs made", defaultPath: path.join(first ? first.path : app.getPath("downloads"), clean), buttonLabel: "Save" });
+  if (r.canceled || !r.filePath) return null;
+  try { fs.writeFileSync(r.filePath, Buffer.from(bytes)); shell.showItemInFolder(r.filePath); return r.filePath; } catch { return null; }
+});
 
 // Updates (Windows): new versions download quietly from the GitHub releases and install when Jobs restarts.
 // The Microsoft Store copy is updated by the Store instead.
