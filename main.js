@@ -26,6 +26,11 @@ const seen = new Set();
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 820, minWidth: 380, minHeight: 500, title: "Jobs", backgroundColor: "#f8f5ef",
+    // 5 Dec (Justin: the window buttons in the menu bar): Jobs's own top bar is the title bar. On Windows, Windows draws its
+    // real minimise, maximise and close buttons over the right of it (so Snap layouts still work); on a Mac the coloured
+    // buttons sit top left. The page says which colours to use (jobs:titlebar), so they match light and dark.
+    ...(process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#f8f5ef", symbolColor: "#1e2a44", height: 40 } }
+      : process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } } : {}),
     // a bold "J" at taskbar and title-bar sizes, the full "Jobs" when larger (3 Dec)
     icon: path.join(__dirname, "build", process.platform === "win32" ? "icon.ico" : "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
@@ -111,6 +116,11 @@ ipcMain.handle("jobs:open-folder", () => { const f = load().folder; if (f) shell
 // always opens the computer's own Save window, so the customer picks the place and the name. Nothing outside the added
 // folders is listed or read, hidden files are skipped, and nothing it reads is ever run.
 const PLATFORM = process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "Mac" : "Linux";
+ipcMain.handle("jobs:titlebar", (_e, color, symbol) => {
+  const hex = /^#[0-9a-f]{6}$/i;
+  if (process.platform === "win32" && win && hex.test(String(color)) && hex.test(String(symbol))) try { win.setTitleBarOverlay({ color, symbolColor: symbol, height: 40 }); } catch { /* older Electron */ }
+  return true;
+});
 ipcMain.handle("jobs:machine", () => ({ name: os.hostname().replace(/\.local$/, "").slice(0, 60), os: PLATFORM }));
 function folderList() {
   const s = load(); let list = Array.isArray(s.folders) ? s.folders : [];
