@@ -23,11 +23,13 @@
     "productName": "Jobs",
     "copyright": "Xelyon, a trading name of Justin Boger",
     "files": [
-      "main.js",
-      "preload.js",
-      "build/icon.png",
+      "bar-preload.js",
       "build/icon.ico",
-      "build/tray.png"
+      "build/icon.png",
+      "build/tray.png",
+      "computer.js",
+      "main.js",
+      "preload.js"
     ],
     "directories": {
       "output": "dist",
@@ -84,13 +86,17 @@
       ],
       "showNameOnTiles": true,
       "artifactName": "Jobs-Store.${ext}"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/@nut-tree-fork/**"
+    ]
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/killington19851/jobs-desktop.git"
   },
   "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.6",
     "electron-updater": "^6.8.11"
   }
 }

@@ -1,0 +1,178 @@
+// Jobs using the computer (5 Dec 2026, Justin: "access their computer to do tasks"). OFF unless Xelyon switches it on for the
+// account AND the customer says yes on this computer for this one task. The rules live here, in the desktop app, so no web
+// page can get round them:
+//   - the customer agrees to each task in the computer's own window, and names the apps Jobs may use
+//   - a bar stays on screen the whole time ("Jobs is using your computer"); its Stop button or the Esc key ends it at once
+//   - never: password managers, banking or payment pages, system settings, or anything that runs commands
+//   - Jobs asks the customer (in the computer's own window) before anything that sends, submits, buys, deletes or agrees
+//   - each task has a limit on steps and time, then it stops
+const { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen: eScreen } = require("electron");
+const path = require("path");
+let nut = null;
+const loadNut = () => { if (!nut) nut = require("@nut-tree-fork/nut-js"); return nut; };
+
+const MAX_STEPS = 120, MAX_MS = 20 * 60 * 1000, SHOT_W = 1280, SHOT_H = 800;
+// windows Jobs must never touch, whatever the task (matched on the window's title)
+const NEVER = /(1password|bitwarden|lastpass|dashlane|keeper|keepass|nordpass|enpass|roboform|keychain|credential manager|password|passcode|\bbank\b|banking|barclays|hsbc|lloyds|natwest|santander|nationwide|monzo|starling|revolut|halifax|tsb|metro bank|paypal|stripe\.com\/dashboard|checkout|payment|pay now|card details|coinbase|binance|crypto|wallet|system settings|system preferences|control panel|settings$|registry editor|regedit|terminal|powershell|command prompt|cmd\.exe|windows security|task manager|activity monitor|disk utility)/i;
+// launchers and the desktop are fine to use to open an allowed app
+const LAUNCHER = /^(|program manager|search|start|taskbar|start menu|dock|finder|spotlight|desktop|notification center|windows shell experience host)$/i;
+// what counts as "final": Jobs must ask first (the server's model is told to as well; this catches what it misses)
+const FINAL_KEYS = /^(return|enter|kp_enter)$/i;
+
+let run = null;   // { task, apps: string[], steps, started, bar, scale, shotW, shotH, onEnd, selfKey, refused }
+
+function bar(win) {
+  const d = eScreen.getPrimaryDisplay().workArea;
+  const b = new BrowserWindow({ width: 460, height: 52, x: Math.round(d.x + d.width / 2 - 230), y: d.y + 8, frame: false, resizable: false, movable: true, alwaysOnTop: true,
+    skipTaskbar: true, focusable: false, transparent: false, backgroundColor: "#16181d", show: false, webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, "bar-preload.js") } });
+  b.setAlwaysOnTop(true, "screen-saver");
+  b.setContentProtection(true);   // never in Jobs's screenshots, so it can't be clicked by mistake
+  b.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><html><body style="margin:0;font:600 14px system-ui,Segoe UI,sans-serif;color:#fff;background:#16181d;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;height:52px;-webkit-app-region:drag;user-select:none">
+<span style="width:10px;height:10px;border-radius:50%;background:#ff5a4f;box-shadow:0 0 0 4px rgba(255,90,79,.25)"></span><span style="flex:1">Jobs is using your computer<br><span style="font-weight:400;font-size:12px;opacity:.8">Press Esc or Stop to end it</span></span>
+<button onclick="window.bar.stop()" style="-webkit-app-region:no-drag;border:0;border-radius:8px;padding:8px 16px;background:#fff;color:#16181d;font:700 14px system-ui,sans-serif;cursor:pointer">Stop</button></body></html>`));
+  b.once("ready-to-show", () => b.showInactive());
+  return b;
+}
+
+function end(reason) {
+  if (!run) return;
+  const r = run; run = null;
+  try { globalShortcut.unregister("Escape"); } catch { /* fine */ }
+  try { r.bar?.destroy(); } catch { /* fine */ }
+  try { r.win?.restore(); r.win?.show(); } catch { /* fine */ }
+  try { r.win?.webContents.send("jobs:computer-ended", reason || "stopped"); } catch { /* fine */ }
+}
+
+async function start(win, task, apps) {
+  if (run) return { ok: false, error: "Jobs is already using your computer." };
+  const t = String(task || "").replace(/\s+/g, " ").trim().slice(0, 300), list = (Array.isArray(apps) ? apps : []).map((a) => String(a).replace(/[^\p{L}\p{N} .&+-]/gu, "").trim().slice(0, 40)).filter(Boolean).slice(0, 8);
+  if (!t) return { ok: false, error: "Say what Jobs should do." };
+  if (!list.length) return { ok: false, error: "Name the apps Jobs may use, for example Excel or Notepad." };
+  try { loadNut(); } catch { return { ok: false, error: "This computer can't be controlled by Jobs yet. Update Jobs and try again." } }
+  const r = await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Let Jobs do it", "Cancel"],
+    message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\nJobs never opens password managers, banking or payment pages, or system settings, and it asks you here before anything that sends, buys, deletes or agrees to something.` });
+  if (r.response !== 0) return { ok: false, error: "cancelled" };
+  run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0 };
+  globalShortcut.register("Escape", () => { if (run && !run.selfKey) end("You pressed Esc."); });
+  win.minimize();   // out of the way; it keeps working in the background
+  await new Promise((res) => setTimeout(res, 600));
+  return { ok: true };
+}
+
+async function activeTitle() {
+  try { const w = await loadNut().getActiveWindow(); return String(await w.title || "").trim(); } catch { return ""; }
+}
+function allowedTitle(title) {
+  if (NEVER.test(title)) return { ok: false, why: `Jobs doesn't use "${title.slice(0, 60)}": password managers, banking and payment pages, system settings and command windows are off limits.`, hard: true };
+  if (LAUNCHER.test(title) || run.apps.some((a) => title.toLowerCase().includes(a.toLowerCase()))) return { ok: true };
+  return { ok: false, why: `The window in front is "${title.slice(0, 60) || "unnamed"}", which isn't one of the apps you let Jobs use (${run.apps.join(", ")}).` };
+}
+
+// a screenshot of the main screen, scaled to fit 1280x800 (the size the model works in); coordinates come back in that size
+async function shot() {
+  if (!run) return null;
+  const d = eScreen.getPrimaryDisplay(), W = d.size.width, H = d.size.height;
+  const s = Math.min(1, SHOT_W / W, SHOT_H / H), w = Math.round(W * s), h = Math.round(H * s);
+  const src = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: w, height: h } }))[0];
+  if (!src) return null;
+  run.scale = s; run.shotW = w; run.shotH = h;
+  return { data: src.thumbnail.toJPEG(80).toString("base64"), w, h, window: await activeTitle() };
+}
+async function zoom(region) {
+  const [x0, y0, x1, y1] = (region || []).map(Number);
+  if (![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) return null;
+  const d = eScreen.getPrimaryDisplay(), W = d.size.width, H = d.size.height, s = run.scale || 1;
+  const src = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } }))[0];
+  if (!src) return null;
+  const crop = src.thumbnail.crop({ x: Math.round(x0 / s), y: Math.round(y0 / s), width: Math.round((x1 - x0) / s), height: Math.round((y1 - y0) / s) });
+  const big = crop.getSize().width > 1280 ? crop.resize({ width: 1280 }) : crop;
+  return { data: big.toJPEG(85).toString("base64") };
+}
+const toScreen = (c) => { const s = run.scale || 1; return { x: Math.round(Number(c[0]) / s), y: Math.round(Number(c[1]) / s) }; };
+
+// "ctrl+shift+s", "Return", "Page_Down", "super" (xdotool names) → nut keys
+function keysOf(text) {
+  const { Key } = loadNut();
+  const map = { ctrl: Key.LeftControl, control: Key.LeftControl, shift: Key.LeftShift, alt: Key.LeftAlt, option: Key.LeftAlt, super: Key.LeftSuper, cmd: Key.LeftCmd, command: Key.LeftCmd, meta: Key.LeftSuper, win: Key.LeftWin,
+    return: Key.Enter, enter: Key.Enter, kp_enter: Key.Enter, escape: Key.Escape, esc: Key.Escape, tab: Key.Tab, space: Key.Space, backspace: Key.Backspace, delete: Key.Delete, del: Key.Delete,
+    up: Key.Up, down: Key.Down, left: Key.Left, right: Key.Right, home: Key.Home, end: Key.End, page_up: Key.PageUp, prior: Key.PageUp, page_down: Key.PageDown, next: Key.PageDown, insert: Key.Insert };
+  return String(text || "").split("+").map((p) => p.trim()).filter(Boolean).map((p) => {
+    const k = p.toLowerCase();
+    if (map[k] !== undefined) return map[k];
+    if (/^f([1-9]|1[0-9]|2[0-4])$/.test(k)) return Key[k.toUpperCase()];
+    if (/^[a-z]$/.test(k)) return Key[k.toUpperCase()];
+    if (/^[0-9]$/.test(k)) return Key[`Num${k}`];
+    const sym = { minus: Key.Minus, equal: Key.Equal, comma: Key.Comma, period: Key.Period, slash: Key.Slash, semicolon: Key.Semicolon, "-": Key.Minus, "=": Key.Equal, ",": Key.Comma, ".": Key.Period, "/": Key.Slash, ";": Key.Semicolon };
+    if (sym[k] !== undefined) return sym[k];
+    throw new Error(`Unknown key "${p}"`);
+  });
+}
+async function withSelf(fn) { run.selfKey = true; try { return await fn(); } finally { setTimeout(() => { if (run) run.selfKey = false; }, 150); } }
+
+// one action from the model; returns { ok, text } or { ok, image } or { ok: false, error, stopped }
+async function act(a, confirmed) {
+  if (!run) return { ok: false, error: "Jobs isn't using the computer any more.", stopped: true };
+  if (Date.now() - run.started > MAX_MS) { end("Time's up for this task (20 minutes)."); return { ok: false, error: "Time limit reached.", stopped: true }; }
+  if (++run.steps > MAX_STEPS) { end("That's the most steps for one task."); return { ok: false, error: "Step limit reached.", stopped: true }; }
+  const name = String(a?.name || ""), i = a?.input || {};
+  const { mouse, keyboard, Button, straightTo } = loadNut();
+  try {
+    if (name === "screenshot") { const s = await shot(); return s ? { ok: true, image: s.data, window: s.window } : { ok: false, error: "No screenshot." }; }
+    if (name === "zoom") { const z = await zoom(i.region); return z ? { ok: true, image: z.data } : { ok: false, error: "That area can't be shown." }; }
+    if (name === "cursor_position") { const p = await mouse.getPosition(); const s = run.scale || 1; return { ok: true, text: `X=${Math.round(p.x * s)}, Y=${Math.round(p.y * s)}` }; }
+    if (name === "wait") { await new Promise((r) => setTimeout(r, Math.min(10, Math.max(0, Number(i.duration) || 1)) * 1000)); return { ok: true, text: "OK" }; }
+    // everything else changes something: check the window in front first
+    const title = await activeTitle(), okWin = allowedTitle(title);
+    if (!okWin.ok) {
+      if (okWin.hard) { end(okWin.why); return { ok: false, error: okWin.why, stopped: true }; }
+      if (++run.refused > 4) { end("Jobs kept trying to use other windows, so it stopped."); return { ok: false, error: okWin.why, stopped: true }; }
+      return { ok: false, error: `${okWin.why} Open one of those apps first.` };
+    }
+    if (name === "key" && FINAL_KEYS.test(String(i.text || "")) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) {
+      return { ok: false, needConfirm: `Press Enter in "${title.slice(0, 60)}"? That may send something.` };
+    }
+    const move = async (c) => { if (Array.isArray(c) && c.length === 2) { const p = toScreen(c); await mouse.move(straightTo(p)); } };
+    if (["left_click", "right_click", "middle_click", "double_click", "triple_click"].includes(name)) {
+      await move(i.coordinate);
+      const mods = i.text ? keysOf(i.text) : [];
+      await withSelf(async () => {
+        if (mods.length) await keyboard.pressKey(...mods);
+        if (name === "left_click") await mouse.click(Button.LEFT); else if (name === "right_click") await mouse.click(Button.RIGHT); else if (name === "middle_click") await mouse.click(Button.MIDDLE);
+        else if (name === "double_click") await mouse.doubleClick(Button.LEFT); else { await mouse.click(Button.LEFT); await mouse.click(Button.LEFT); await mouse.click(Button.LEFT); }
+        if (mods.length) await keyboard.releaseKey(...mods);
+      });
+      return { ok: true, text: "OK" };
+    }
+    if (name === "left_click_drag") { await move(i.start_coordinate); await mouse.pressButton(Button.LEFT); await move(i.coordinate); await mouse.releaseButton(Button.LEFT); return { ok: true, text: "OK" }; }
+    if (name === "mouse_move") { await move(i.coordinate); return { ok: true, text: "OK" }; }
+    if (name === "scroll") {
+      await move(i.coordinate);
+      const n = Math.min(20, Math.max(1, Number(i.scroll_amount) || 3)) * 3, dir = String(i.scroll_direction || "down");
+      if (dir === "up") await mouse.scrollUp(n); else if (dir === "down") await mouse.scrollDown(n); else if (dir === "left") await mouse.scrollLeft(n); else await mouse.scrollRight(n);
+      return { ok: true, text: "OK" };
+    }
+    if (name === "type") {
+      const t = String(i.text ?? "");
+      if (t.length > 4000) return { ok: false, error: "That's too much to type at once. Type it in parts." };
+      keyboard.config.autoDelayMs = 4;
+      await withSelf(() => keyboard.type(t));
+      return { ok: true, text: "OK" };
+    }
+    if (name === "key") {
+      const ks = keysOf(i.text), times = Math.min(30, Math.max(1, Number(i.repeat) || 1));
+      await withSelf(async () => { for (let k = 0; k < times; k++) { await keyboard.pressKey(...ks); await keyboard.releaseKey(...ks.slice().reverse()); } });
+      return { ok: true, text: "OK" };
+    }
+    return { ok: false, error: `Jobs can't do "${name}" on this computer.` };
+  } catch (e) { return { ok: false, error: String(e?.message || e).slice(0, 200) }; }
+}
+
+async function confirm(win, question) {
+  if (!run) return false;
+  run.bar?.hide();
+  const r = await dialog.showMessageBox({ type: "question", title: "Jobs is asking", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Yes, go ahead", "No"], message: String(question || "Go ahead?").slice(0, 300), detail: `Task: ${run.task}` });
+  run?.bar?.showInactive();
+  return r.response === 0;
+}
+
+module.exports = { start, shot, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };

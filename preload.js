@@ -17,4 +17,13 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   listFolder: (id, rel) => ipcRenderer.invoke("jobs:list-folder", id, rel),
   readFrom: (id, rel) => ipcRenderer.invoke("jobs:read-from", id, rel),
   saveFile: (name, bytes) => ipcRenderer.invoke("jobs:save-file", name, bytes),
+  // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window
+  computer: {
+    start: (task, apps) => ipcRenderer.invoke("jobs:computer-start", task, apps),
+    shot: () => ipcRenderer.invoke("jobs:computer-shot"),
+    act: (a, confirmed) => ipcRenderer.invoke("jobs:computer-act", a, confirmed),
+    confirm: (q) => ipcRenderer.invoke("jobs:computer-confirm", q),
+    stop: (why) => ipcRenderer.invoke("jobs:computer-stop", why),
+    onEnded: (cb) => ipcRenderer.on("jobs:computer-ended", (_e, why) => cb(why)),
+  },
 });

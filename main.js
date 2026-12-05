@@ -10,6 +10,7 @@ const { autoUpdater } = require("electron-updater");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const computer = require("./computer");
 
 const SITE = process.env.JOBS_SITE || "https://xelyon.co.uk";   // the Xelyon site (3 Dec: was the old Lovable address); Your jobs lives at /jobs
 const START = `${SITE}/jobs?app=1&desktop=1`;
@@ -27,7 +28,7 @@ function createWindow() {
     width: 1100, height: 820, minWidth: 380, minHeight: 500, title: "Jobs", backgroundColor: "#f8f5ef",
     // a bold "J" at taskbar and title-bar sizes, the full "Jobs" when larger (3 Dec)
     icon: path.join(__dirname, "build", process.platform === "win32" ? "icon.ico" : "icon.png"),
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   win.removeMenu();
   // Ctrl+R / Cmd+R / F5 reloads the page, to pick up website changes without quitting
@@ -154,6 +155,14 @@ ipcMain.handle("jobs:read-from", (_e, id, rel) => {
   const full = inside(id, rel); if (!full || !OK_EXT.test(full)) return null;
   try { const st = fs.statSync(full); if (!st.isFile() || st.size > MAX_FILE) return null; return { name: path.basename(full), bytes: fs.readFileSync(full) }; } catch { return null; }
 });
+// ---- Jobs using the computer (5 Dec; off unless switched on for the account; see computer.js for the rules) ----
+const fromJobs = (e) => typeof e?.senderFrame?.url === "string" && e.senderFrame.url.startsWith(SITE + "/");
+ipcMain.handle("jobs:computer-start", (e, task, apps) => fromJobs(e) ? computer.start(win, task, apps) : { ok: false, error: "Not allowed" });
+ipcMain.handle("jobs:computer-shot", (e) => (fromJobs(e) ? computer.shot() : null));
+ipcMain.handle("jobs:computer-act", (e, a, confirmed) => (fromJobs(e) ? computer.act(a, confirmed === true) : { ok: false, error: "Not allowed" }));
+ipcMain.handle("jobs:computer-confirm", (e, q) => (fromJobs(e) ? computer.confirm(win, q) : false));
+ipcMain.handle("jobs:computer-stop", (e, why) => { if (fromJobs(e)) computer.stop(why); return true; });
+ipcMain.on("jobs:computer-stop", () => computer.stop("You pressed Stop."));
 ipcMain.handle("jobs:save-file", async (_e, name, bytes) => {
   const clean = String(name || "file").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 120) || "file";
   const first = folderList()[0];
@@ -204,6 +213,6 @@ else {
     startUpdates();
   });
   app.on("activate", show);
-  app.on("before-quit", () => { quitting = true; });
+  app.on("before-quit", () => { quitting = true; computer.stop("Jobs closed."); });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 }
