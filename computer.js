@@ -54,7 +54,7 @@ const SYS_WIN = /^(?:gdi\+ window.*|dde server window|window|default ime|msctfim
 async function icons(list) {
   const out = {};
   for (const n of (Array.isArray(list) ? list : []).slice(0, 16)) {
-    const sc = shortcuts.get(String(n).toLowerCase()); if (!sc) continue;
+    const sc = shortcuts.get(String(n).toLowerCase()); if (!sc || !sc.p) continue;
     try { out[sc.name] = (await eApp.getFileIcon(sc.p, { size: "normal" })).toDataURL(); } catch { /* none */ }
   }
   return out;
@@ -75,8 +75,18 @@ async function apps() {
     walk(path.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"), 3, found);
     walk(path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs"), 3, found);
   } else if (process.platform === "darwin") { walk("/Applications", 1, found); walk(path.join(os.homedir(), "Applications"), 1, found); }
+  // Store apps (the new Outlook, Teams, Media Player...) have no shortcut file: Windows's own Start menu list has them,
+  // with an app ID that opens them through shell:AppsFolder
+  if (process.platform === "win32") {
+    try {
+      const out = await new Promise((res) => require("child_process").execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
+        { windowsHide: true, timeout: 10000, maxBuffer: 4 * 1024 * 1024 }, (err, so) => res(err ? "" : String(so || ""))));
+      const list = out.trim() ? JSON.parse(out) : [];
+      for (const x of Array.isArray(list) ? list : [list]) if (x && x.Name && x.AppID) found.push([String(x.Name), "", String(x.AppID)]);
+    } catch { /* the shortcut files still give most apps */ }
+  }
   shortcuts = new Map();
-  for (const [n, p] of found) { const name = n.trim().slice(0, 40); if (name && !JUNK.test(name) && !NEVER.test(name) && !/^jobs$/i.test(name) && !shortcuts.has(name.toLowerCase())) shortcuts.set(name.toLowerCase(), { name, p }); }
+  for (const [n, p, id] of found) { const name = n.trim().slice(0, 40); if (name && !JUNK.test(name) && !NEVER.test(name) && !/^jobs$/i.test(name) && !shortcuts.has(name.toLowerCase())) shortcuts.set(name.toLowerCase(), { name, p, id }); }
   // 12 Dec (Justin's screenshot showed driver and system windows): only windows Windows would offer to share, i.e. real,
   // visible app windows, with their icons; and a few system names that still slip through are left out
   const open = [], names = new Set();
@@ -103,13 +113,17 @@ async function frontApp(list) {
     }
   } catch { /* fall through to opening it */ }
   if (!shortcuts.size) { try { await apps(); } catch { /* fine */ } }
-  for (const a of wants) { const sc = shortcuts.get(a); if (sc && !NEVER.test(sc.name)) { await shell.openPath(sc.p); await new Promise((r) => setTimeout(r, 2500)); return true; } }
+  for (const a of wants) { const sc = shortcuts.get(a) || [...shortcuts.values()].find((x) => x.name.toLowerCase().includes(a)); if (sc && !NEVER.test(sc.name)) {
+    if (sc.p) await shell.openPath(sc.p);
+    else if (sc.id && /^[\w.!{}\\ -]+$/.test(sc.id)) require("child_process").execFile("explorer.exe", [`shell:AppsFolder\\${sc.id}`], { windowsHide: true }, () => {});
+    else continue;
+    await new Promise((r) => setTimeout(r, 3000)); return true; } }
   return false;
 }
 
 async function start(win, task, apps) {
   if (run) return { ok: false, error: "Jobs is already using your computer." };
-  const t = String(task || "").replace(/\s+/g, " ").trim().slice(0, 300), list = (Array.isArray(apps) ? apps : []).map((a) => String(a).replace(/[^\p{L}\p{N} .&+-]/gu, "").trim().slice(0, 40)).filter(Boolean).slice(0, 8);
+  const t = String(task || "").replace(/\s+/g, " ").trim().slice(0, 300), list = (Array.isArray(apps) ? apps : []).map((a) => String(a).replace(/\s*\([^)]*\)/g, "").replace(/[^\p{L}\p{N} .&+-]/gu, "").trim().slice(0, 40)).filter(Boolean).slice(0, 8);
   if (!t) return { ok: false, error: "Say what Jobs should do." };
   if (!list.length) return { ok: false, error: "Name the apps Jobs may use, for example Excel or Notepad." };
   try { loadNut(); } catch { return { ok: false, error: "This computer can't be controlled by Jobs yet. Update Jobs and try again." } }
