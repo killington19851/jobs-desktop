@@ -192,6 +192,7 @@ ipcMain.handle("jobs:read-from", (_e, id, rel) => {
 // ---- Jobs using the computer (5 Dec; off unless switched on for the account; see computer.js for the rules) ----
 const fromJobs = (e) => typeof e?.senderFrame?.url === "string" && e.senderFrame.url.startsWith(SITE + "/");
 ipcMain.handle("jobs:computer-start", (e, task, apps) => fromJobs(e) ? computer.start(win, task, apps) : { ok: false, error: "Not allowed" });
+ipcMain.handle("jobs:computer-icons", (e, list) => (fromJobs(e) ? computer.icons(list) : {}));
 ipcMain.handle("jobs:computer-apps", (e) => (fromJobs(e) ? computer.apps() : { open: [], installed: [] }));
 ipcMain.handle("jobs:computer-shot", (e) => (fromJobs(e) ? computer.shot() : null));
 ipcMain.handle("jobs:computer-act", (e, a, confirmed) => (fromJobs(e) ? computer.act(a, confirmed === true) : { ok: false, error: "Not allowed" }));

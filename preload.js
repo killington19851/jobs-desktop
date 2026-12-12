@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   computer: {
     start: (task, apps) => ipcRenderer.invoke("jobs:computer-start", task, apps),
     apps: () => ipcRenderer.invoke("jobs:computer-apps"),
+    icons: (list) => ipcRenderer.invoke("jobs:computer-icons", list),
     shot: () => ipcRenderer.invoke("jobs:computer-shot"),
     act: (a, confirmed) => ipcRenderer.invoke("jobs:computer-act", a, confirmed),
     confirm: (q) => ipcRenderer.invoke("jobs:computer-confirm", q),

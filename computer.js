@@ -6,7 +6,7 @@
 //   - never: password managers, banking or payment pages, system settings, or anything that runs commands
 //   - Jobs asks the customer (in the computer's own window) before anything that sends, submits, buys, deletes or agrees
 //   - each task has a limit on steps and time, then it stops
-const { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen: eScreen, shell } = require("electron");
+const { app: eApp, BrowserWindow, desktopCapturer, dialog, globalShortcut, screen: eScreen, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -49,6 +49,16 @@ function end(reason) {
 // open: apps with a window open now (from the window titles); installed: Start menu shortcuts on Windows, /Applications on a Mac.
 // Anything on the NEVER list is left out. Shortcut paths stay here; the page only sees names.
 let shortcuts = new Map();
+const SYS_WIN = /^(?:gdi\+ window.*|dde server window|window|default ime|msctfime ui|tooltip|battery meter|network flyout|news and interests|widgets|microsoft text input application|wisptis|program manager|task view|action center|notification.*|setup|splash|epiconlineservices|(?:amd\b|radeon|nvidia|geforce|realtek|intel\b).*|.*overlay.*|.*capturingwindow.*)$/i;
+// icons for a few installed apps (the search results), from their shortcuts
+async function icons(list) {
+  const out = {};
+  for (const n of (Array.isArray(list) ? list : []).slice(0, 16)) {
+    const sc = shortcuts.get(String(n).toLowerCase()); if (!sc) continue;
+    try { out[sc.name] = (await eApp.getFileIcon(sc.p, { size: "normal" })).toDataURL(); } catch { /* none */ }
+  }
+  return out;
+}
 const JUNK = /(uninstall|readme|read me|help|license|licence|website|release notes|documentation|manual|\bsupport\b|what's new|changelog)/i;
 function walk(dir, depth, out) {
   if (depth < 0) return;
@@ -67,15 +77,21 @@ async function apps() {
   } else if (process.platform === "darwin") { walk("/Applications", 1, found); walk(path.join(os.homedir(), "Applications"), 1, found); }
   shortcuts = new Map();
   for (const [n, p] of found) { const name = n.trim().slice(0, 40); if (name && !JUNK.test(name) && !NEVER.test(name) && !/^jobs$/i.test(name) && !shortcuts.has(name.toLowerCase())) shortcuts.set(name.toLowerCase(), { name, p }); }
-  const open = [];
+  // 12 Dec (Justin's screenshot showed driver and system windows): only windows Windows would offer to share, i.e. real,
+  // visible app windows, with their icons; and a few system names that still slip through are left out
+  const open = [], names = new Set();
   try {
-    for (const w of await loadNut().getWindows()) {
-      const t = String(await w.title || "").trim(); if (!t || NEVER.test(t) || /^jobs$/i.test(t) || LAUNCHER.test(t)) continue;
-      const parts = t.split(/ [-–—] /), n = (process.platform === "win32" ? parts[parts.length - 1] : parts[0]).trim().slice(0, 40);
-      if (n && !/^jobs$/i.test(n) && !open.includes(n)) open.push(n);
+    const srcs = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: true });
+    for (const w of srcs) {
+      const t = String(w.name || "").trim(); if (!t || NEVER.test(t) || LAUNCHER.test(t) || SYS_WIN.test(t) || /xelyon|^jobs$/i.test(t)) continue;
+      const parts = t.split(/ [-–—|] /), n = (process.platform === "win32" ? parts[parts.length - 1] : parts[0]).trim().slice(0, 40);
+      if (!n || SYS_WIN.test(n) || /^jobs$/i.test(n) || names.has(n.toLowerCase())) continue;
+      names.add(n.toLowerCase());
+      let icon = ""; try { icon = w.appIcon && !w.appIcon.isEmpty() ? w.appIcon.resize({ width: 32, height: 32 }).toDataURL() : ""; } catch { /* no icon */ }
+      open.push({ name: n, icon });
     }
   } catch { /* the list of installed apps still works */ }
-  return { open: open.slice(0, 20), installed: [...shortcuts.values()].map((x) => x.name).sort((a, b) => a.localeCompare(b)).slice(0, 400) };
+  return { open: open.slice(0, 12), installed: [...shortcuts.values()].map((x) => x.name).sort((a, b) => a.localeCompare(b)).slice(0, 400) };
 }
 // bring one of the allowed apps to the front, or open it from its shortcut if none is open
 async function frontApp(list) {
@@ -227,4 +243,4 @@ async function confirm(win, question) {
   return r.response === 0;
 }
 
-module.exports = { start, apps, shot, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
+module.exports = { start, apps, icons, shot, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
