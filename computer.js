@@ -6,8 +6,10 @@
 //   - never: password managers, banking or payment pages, system settings, or anything that runs commands
 //   - Jobs asks the customer (in the computer's own window) before anything that sends, submits, buys, deletes or agrees
 //   - each task has a limit on steps and time, then it stops
-const { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen: eScreen } = require("electron");
+const { BrowserWindow, desktopCapturer, dialog, globalShortcut, screen: eScreen, shell } = require("electron");
 const path = require("path");
+const fs = require("fs");
+const os = require("os");
 let nut = null;
 const loadNut = () => { if (!nut) nut = require("@nut-tree-fork/nut-js"); return nut; };
 
@@ -43,6 +45,52 @@ function end(reason) {
   try { r.win?.webContents.send("jobs:computer-ended", reason || "stopped"); } catch { /* fine */ }
 }
 
+// 12 Dec (Justin: "should open to a select application from the computer box"): the apps on this computer, to pick from.
+// open: apps with a window open now (from the window titles); installed: Start menu shortcuts on Windows, /Applications on a Mac.
+// Anything on the NEVER list is left out. Shortcut paths stay here; the page only sees names.
+let shortcuts = new Map();
+const JUNK = /(uninstall|readme|read me|help|license|licence|website|release notes|documentation|manual|\bsupport\b|what's new|changelog)/i;
+function walk(dir, depth, out) {
+  if (depth < 0) return;
+  let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (process.platform === "darwin" && /\.app$/i.test(e.name)) out.push([e.name.replace(/\.app$/i, ""), p]); else walk(p, depth - 1, out); }
+    else if (process.platform === "win32" && /\.(lnk|url)$/i.test(e.name)) out.push([e.name.replace(/\.(lnk|url)$/i, ""), p]);
+  }
+}
+async function apps() {
+  const found = [];
+  if (process.platform === "win32") {
+    walk(path.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"), 3, found);
+    walk(path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs"), 3, found);
+  } else if (process.platform === "darwin") { walk("/Applications", 1, found); walk(path.join(os.homedir(), "Applications"), 1, found); }
+  shortcuts = new Map();
+  for (const [n, p] of found) { const name = n.trim().slice(0, 40); if (name && !JUNK.test(name) && !NEVER.test(name) && !/^jobs$/i.test(name) && !shortcuts.has(name.toLowerCase())) shortcuts.set(name.toLowerCase(), { name, p }); }
+  const open = [];
+  try {
+    for (const w of await loadNut().getWindows()) {
+      const t = String(await w.title || "").trim(); if (!t || NEVER.test(t) || /^jobs$/i.test(t) || LAUNCHER.test(t)) continue;
+      const parts = t.split(/ [-–—] /), n = (process.platform === "win32" ? parts[parts.length - 1] : parts[0]).trim().slice(0, 40);
+      if (n && !/^jobs$/i.test(n) && !open.includes(n)) open.push(n);
+    }
+  } catch { /* the list of installed apps still works */ }
+  return { open: open.slice(0, 20), installed: [...shortcuts.values()].map((x) => x.name).sort((a, b) => a.localeCompare(b)).slice(0, 400) };
+}
+// bring one of the allowed apps to the front, or open it from its shortcut if none is open
+async function frontApp(list) {
+  const wants = list.map((a) => a.toLowerCase());
+  try {
+    for (const w of await loadNut().getWindows()) {
+      const t = String(await w.title || "").toLowerCase();
+      if (t && !NEVER.test(t) && wants.some((a) => t.includes(a)) && typeof w.focus === "function") { await w.focus(); return true; }
+    }
+  } catch { /* fall through to opening it */ }
+  if (!shortcuts.size) { try { await apps(); } catch { /* fine */ } }
+  for (const a of wants) { const sc = shortcuts.get(a); if (sc && !NEVER.test(sc.name)) { await shell.openPath(sc.p); await new Promise((r) => setTimeout(r, 2500)); return true; } }
+  return false;
+}
+
 async function start(win, task, apps) {
   if (run) return { ok: false, error: "Jobs is already using your computer." };
   const t = String(task || "").replace(/\s+/g, " ").trim().slice(0, 300), list = (Array.isArray(apps) ? apps : []).map((a) => String(a).replace(/[^\p{L}\p{N} .&+-]/gu, "").trim().slice(0, 40)).filter(Boolean).slice(0, 8);
@@ -56,6 +104,8 @@ async function start(win, task, apps) {
   globalShortcut.register("Escape", () => { if (run && !run.selfKey) end("You pressed Esc."); });
   win.minimize();   // out of the way; it keeps working in the background
   await new Promise((res) => setTimeout(res, 600));
+  try { await frontApp(list); } catch { /* Jobs can still open it from the Start menu */ }
+  await new Promise((res) => setTimeout(res, 300));
   return { ok: true };
 }
 
@@ -121,8 +171,10 @@ async function act(a, confirmed) {
     if (name === "zoom") { const z = await zoom(i.region); return z ? { ok: true, image: z.data } : { ok: false, error: "That area can't be shown." }; }
     if (name === "cursor_position") { const p = await mouse.getPosition(); const s = run.scale || 1; return { ok: true, text: `X=${Math.round(p.x * s)}, Y=${Math.round(p.y * s)}` }; }
     if (name === "wait") { await new Promise((r) => setTimeout(r, Math.min(10, Math.max(0, Number(i.duration) || 1)) * 1000)); return { ok: true, text: "OK" }; }
+    // the Windows key (or Cmd+Space) on its own only opens the Start menu or Spotlight, so it's fine whatever is in front
+    const opener = name === "key" && /^(super|win|windows|meta|cmd\+space|super\+s)$/i.test(String(i.text || "").trim());
     // everything else changes something: check the window in front first
-    const title = await activeTitle(), okWin = allowedTitle(title);
+    const title = await activeTitle(), okWin = opener ? { ok: true } : allowedTitle(title);
     if (!okWin.ok) {
       if (okWin.hard) { end(okWin.why); return { ok: false, error: okWin.why, stopped: true }; }
       if (++run.refused > 4) { end("Jobs kept trying to use other windows, so it stopped."); return { ok: false, error: okWin.why, stopped: true }; }
@@ -175,4 +227,4 @@ async function confirm(win, question) {
   return r.response === 0;
 }
 
-module.exports = { start, shot, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
+module.exports = { start, apps, shot, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
