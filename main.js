@@ -82,7 +82,7 @@ function createWindow() {
       if (!sources.length) return cb({});
       const names = sources.map((s, i) => (s.id.startsWith("screen") ? (sources.filter((x) => x.id.startsWith("screen")).length > 1 ? `Whole screen ${i + 1}` : "Whole screen") : s.name.slice(0, 60)));
       const r = await dialog.showMessageBox(win, { type: "question", title: "Share with Jobs", message: "What would you like to show Jobs?",
-        detail: "Jobs sees a still picture each time you speak, until you stop sharing.", buttons: [...names, "Cancel"], cancelId: names.length, noLink: true });
+        detail: "On a call, Jobs sees a still picture each time you speak. For Instant replay, the last 3 minutes stay on this computer until you press Replay. Stop sharing any time.", buttons: [...names, "Cancel"], cancelId: names.length, noLink: true });
       if (r.response >= sources.length) return cb({});
       cb({ video: sources[r.response] });
     } catch { cb({}); }
