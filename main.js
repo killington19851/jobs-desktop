@@ -41,6 +41,30 @@ function createWindow() {
     if (input.type === "keyDown" && (input.key === "F5" || ((input.control || input.meta) && input.key.toLowerCase() === "r"))) { e.preventDefault(); win.webContents.reload(); }
   });
   win.loadURL(START);
+  // 12 Dec (Justin: "there is no ability to right click and get a menu"): Electron shows no menu of its own, so this is
+  // the usual one: spelling fixes, Cut / Copy / Paste / Select all where they make sense, and Copy link on a link.
+  win.webContents.on("context-menu", (_e, p) => {
+    const f = p.editFlags || {}, items = [];
+    if (p.misspelledWord) {
+      for (const w of (p.dictionarySuggestions || []).slice(0, 5)) items.push({ label: w, click: () => win.webContents.replaceMisspelling(w) });
+      if (!(p.dictionarySuggestions || []).length) items.push({ label: "No spelling suggestions", enabled: false });
+      items.push({ label: "Add to dictionary", click: () => win.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: "separator" });
+    }
+    if (p.isEditable) items.push({ label: "Undo", role: "undo", enabled: !!f.canUndo }, { label: "Redo", role: "redo", enabled: !!f.canRedo }, { type: "separator" },
+      { label: "Cut", role: "cut", enabled: !!f.canCut }, { label: "Copy", role: "copy", enabled: !!f.canCopy }, { label: "Paste", role: "paste", enabled: !!f.canPaste },
+      { type: "separator" }, { label: "Select all", role: "selectAll" });
+    else if (p.selectionText && p.selectionText.trim()) items.push({ label: "Copy", role: "copy" });
+    if (p.linkURL && /^https?:\/\//.test(p.linkURL)) {
+      if (items.length) items.push({ type: "separator" });
+      items.push({ label: "Open link in your browser", click: () => shell.openExternal(p.linkURL) }, { label: "Copy link", click: () => require("electron").clipboard.writeText(p.linkURL) });
+    }
+    if (p.mediaType === "image" && p.srcURL) {
+      if (items.length) items.push({ type: "separator" });
+      items.push({ label: "Copy image", click: () => win.webContents.copyImageAt(p.x, p.y) });
+    }
+    if (!items.length) items.push({ label: "Select all", role: "selectAll" });
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
   // Only the Xelyon site opens inside the app; every other link opens in the normal browser.
   const inside = (url) => url.startsWith(SITE + "/");
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
