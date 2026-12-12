@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window
   computer: {
     start: (task, apps) => ipcRenderer.invoke("jobs:computer-start", task, apps),
+    apps: () => ipcRenderer.invoke("jobs:computer-apps"),
     shot: () => ipcRenderer.invoke("jobs:computer-shot"),
     act: (a, confirmed) => ipcRenderer.invoke("jobs:computer-act", a, confirmed),
     confirm: (q) => ipcRenderer.invoke("jobs:computer-confirm", q),
