@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   browser: {
     run: (req) => ipcRenderer.invoke("jobs:browser-run", req),
     show: (url) => ipcRenderer.invoke("jobs:browser-show", url),
+    // 13 Dec: inside the panel (where it is, in CSS pixels; null to hide it) or in a window of its own
+    dock: (rect) => ipcRenderer.invoke("jobs:browser-dock", rect),
+    mode: (m) => ipcRenderer.invoke("jobs:browser-mode", m),
+    onMode: (cb) => ipcRenderer.on("jobs:browser-mode", (_e, m) => cb(m)),
     state: () => ipcRenderer.invoke("jobs:browser-state"),
     close: () => ipcRenderer.invoke("jobs:browser-close"),
     forget: () => ipcRenderer.invoke("jobs:browser-forget"),
