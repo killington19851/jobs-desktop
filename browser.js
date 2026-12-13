@@ -42,6 +42,7 @@ function ensure(m) {
   wc.on("will-navigate", (e, url) => { if (!okUrl(url) && !/^about:blank/.test(url)) e.preventDefault(); });
   wc.session.on("will-download", (e) => e.preventDefault());
   wc.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));   // no camera, microphone, location or notifications
+  wc.on("dom-ready", () => void eyes()); wc.on("did-finish-load", () => void eyes());
   wc.on("page-title-updated", (_e, t) => { try { floating?.setTitle(`Jobs' browser: ${t}`.slice(0, 120)); } catch { /* closing */ } });
   place();
   return view;
@@ -119,7 +120,7 @@ const PAGE = String.raw`(() => {
           if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
             const ty = (el.getAttribute("type") || "text").toLowerCase();
             if (["checkbox", "radio"].includes(ty)) line += el.checked ? " checked" : " unchecked";
-            else if (ty === "password") line += " (password box)";
+            else if (ty === "password" || el.dataset.xePw) line += " (password box)";
             else { if (ty !== "text" && ty !== "submit" && ty !== "button") line += " type=" + ty; if (el.value) line += ' value="' + String(el.value).slice(0, 80) + '"'; }
             if (el.required) line += " required";
           } else if (el.tagName === "SELECT") {
@@ -157,7 +158,7 @@ const PAGE = String.raw`(() => {
   };
   window.__xe = {
     snapshot, markdown, get, refOf, labelOf, roleOf, center, setVal,
-    info: (r, attrs) => { const el = get(r); if (!el) return null; const o = { role: roleOf(el) || "generic", name: labelOf(el).slice(0, 150), text: txt(el.innerText || "").slice(0, 300), attr: {} }; for (const a of attrs) o.attr[a] = a === "value" ? String(el.value ?? el.getAttribute("value") ?? "") : String(el.getAttribute(a) ?? ""); return o; },
+    info: (r, attrs) => { const el = get(r); if (!el) return null; const o = { role: roleOf(el) || "generic", name: labelOf(el).slice(0, 150), text: txt(el.innerText || "").slice(0, 300), attr: {} }; const secret = el.type === "password" || !!el.dataset?.xePw; for (const a of attrs) o.attr[a] = a === "value" ? (secret ? "" : String(el.value ?? el.getAttribute("value") ?? "")) : String(el.getAttribute(a) ?? ""); return o; },
     focusClear: (r) => { const el = get(r); if (!el) return false; el.scrollIntoView({ block: "center" }); el.focus(); if (el.isContentEditable) { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents(el); s.removeAllRanges(); s.addRange(rg); } else if (el.select) { setVal(el, ""); el.focus(); } return true; },
     changed: (r) => { const el = get(r); if (el) { el.dispatchEvent(new Event("change", { bubbles: true })); } return !!el; },
     select: (r, v) => { const el = get(r); if (!el || el.tagName !== "SELECT") return "not a list"; const want = txt(v).toLowerCase(); const o = [...el.options].find((x) => txt(x.text).toLowerCase() === want || x.value.toLowerCase() === want) || [...el.options].find((x) => txt(x.text).toLowerCase().includes(want)); if (!o) return "no such option"; setVal(el, o.value); return ""; },
@@ -165,6 +166,54 @@ const PAGE = String.raw`(() => {
   };
   return window.__xe;
 })()`;
+
+// 13 Dec (Justin: "can we add a password view toggle here. I don't know if I typed my password correctly"): an eye button on
+// every password box in Jobs' browser, for the customer. It runs in our own world (the page can't press it or read it), and
+// every box it shows is hidden again before Jobs takes any step (hidePw in run), so Jobs never sees a password.
+const EYE = String.raw`(() => {
+  if (window.__xeEye) return;
+  window.__xeEye = true;
+  const marks = new Map(), hosts = new WeakSet();   // the box -> its button; our own buttons
+  const EYE_ON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  const place = (el, host) => {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    const on = r.width > 30 && r.height > 12 && s.visibility !== "hidden" && s.display !== "none" && el.isConnected;
+    host.style.display = on ? "block" : "none"; if (!on) return;
+    const size = Math.min(30, Math.max(22, r.height - 6));
+    host.style.left = (r.right + scrollX - size - 6) + "px"; host.style.top = (r.top + scrollY + (r.height - size) / 2) + "px";
+    host.style.width = host.style.height = size + "px";
+  };
+  const add = (el) => {
+    if (marks.has(el)) return;
+    const host = document.createElement("div");
+    host.style.cssText = "position:absolute;z-index:2147483647;margin:0;padding:0;border:0;background:none";
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = '<style>button{all:unset;box-sizing:border-box;width:100%;height:100%;display:grid;place-items:center;cursor:pointer;color:#555;border-radius:6px;background:rgba(255,255,255,.85)}button:hover{color:#111;background:#eee}button:focus-visible{outline:2px solid #2563eb}</style><button type="button" aria-label="Show password" title="Show password"></button>';
+    const b = root.querySelector("button"); b.innerHTML = EYE_ON;
+    b.addEventListener("mousedown", (e) => e.preventDefault());   // keep the cursor in the box
+    b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const show = el.type === "password";
+      el.type = show ? "text" : "password"; el.dataset.xePw = "1";
+      b.innerHTML = show ? EYE_OFF : EYE_ON; b.setAttribute("aria-label", show ? "Hide password" : "Show password"); b.title = show ? "Hide password" : "Show password";
+      el.focus();
+    });
+    hosts.add(host); document.documentElement.appendChild(host); marks.set(el, { host, b }); place(el, host);
+  };
+  const scan = () => {
+    document.querySelectorAll('input[type="password"], input[data-xe-pw]').forEach(add);
+    for (const [el, m] of marks) { if (!el.isConnected) { m.host.remove(); marks.delete(el); } else place(el, m.host); }
+  };
+  window.__xeHidePw = () => { let n = 0; for (const [el, m] of marks) if (el.type !== "password") { el.type = "password"; m.b.innerHTML = EYE_ON; m.b.setAttribute("aria-label", "Show password"); m.b.title = "Show password"; n++; } return n; };
+  scan();
+  // only new boxes or a box's type changing; our own buttons moving don't count (that would go round in circles)
+  let queued = false;
+  const later = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; scan(); }); };
+  new MutationObserver((list) => { if (list.some((m) => !hosts.has(m.target) && ![...m.addedNodes].every((n) => hosts.has(n)))) later(); }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["type"] });
+  addEventListener("scroll", scan, true); addEventListener("resize", scan); setInterval(scan, 700);
+})()`;
+async function eyes() { try { await view?.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: EYE }]); } catch { /* the page moved on */ } }
 
 const inPage = async (code) => {
   const wc = view.webContents;
@@ -245,6 +294,8 @@ async function run(m, req) {
     if (closedByUser && !cmds.some((c) => c.command === "navigate")) return { state: "failed", stopped: { message: "They closed Jobs' browser." }, results: [{ ok: false, error: { message: "They closed Jobs' browser." } }] };
     ensure(m);
   }
+  // a shown password goes back to dots before Jobs looks (not on a blank new browser: there's nothing to hide, and it would wait)
+  if (/^https?:|^file:/.test(view.webContents.getURL())) { try { await Promise.race([inPage(`window.__xeHidePw ? window.__xeHidePw() : 0`), sleep(1500)]); } catch { /* no page yet */ } }
   const results = []; let state = "done";
   for (const c of cmds) {
     let r; try { r = await one(c); } catch (e) { r = { ok: false, error: { message: String(e?.message || e).slice(0, 160) } }; }
