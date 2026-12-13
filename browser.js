@@ -9,9 +9,13 @@
 // and answers with what the page says, in the same shape as the cloud browser, so the server treats both the same way.
 // Its own checks, whatever the server says: public http(s) pages only, a short list of plain keys, and nothing outside the window.
 // The window has no access to the Jobs window, to files or to the app (no preload, sandboxed, its own session).
-const { BrowserWindow, screen: eScreen, shell } = require("electron");
+// 13 Dec (Justin: "get that floating window to snap inside the workspace area"): the page lives in one WebContentsView that
+// sits inside the Jobs window, over the panel on the right (the Jobs page says where, "dock"), or in a window of its own
+// ("pop out"). Moving between the two keeps the page as it is.
+const { BaseWindow, WebContentsView, screen: eScreen, shell } = require("electron");
 
-let win = null, closedByUser = false, onClosed = null;
+let dockSeen = false, settle = 0;   // settle: when a resize has finished laying the page out again   // the Jobs page knows how to hold it (website from 13 Dec); until it says so, it's a window of its own
+let view = null, main = null, floating = null, mode = "dock", rect = null, closedByUser = false, onClosed = null, onMode = null;
 const PART = "persist:jobs-browser";
 const KEYS = { Enter: "Enter", Tab: "Tab", Escape: "Escape", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", PageUp: "PageUp", PageDown: "PageDown", Space: "Space", Backspace: "Backspace" };
 const WORLD = 1207;   // our own isolated world: the page's scripts can't see or change what runs here
@@ -26,26 +30,47 @@ function okUrl(raw) {
   return u.href;
 }
 
-function ensure(main) {
-  if (win && !win.isDestroyed()) return win;
+function ensure(m) {
+  if (m && !m.isDestroyed()) main = m;
+  if (view && !view.webContents.isDestroyed()) return view;
   closedByUser = false;
-  const area = eScreen.getDisplayMatching(main && !main.isDestroyed() ? main.getBounds() : eScreen.getPrimaryDisplay().bounds).workArea;
-  const w = Math.min(1280, Math.round(area.width * 0.55)), h = Math.round(area.height * 0.92);
-  win = new BrowserWindow({
-    width: w, height: h, x: area.x + area.width - w - 8, y: area.y + Math.round(area.height * 0.04), title: "Jobs' browser", backgroundColor: "#ffffff", show: false,
-    webPreferences: { partition: PART, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, spellcheck: true },
-  });
-  win.removeMenu();
-  const wc = win.webContents;
-  // pop-ups open in the same window; downloads, other apps and odd addresses don't happen at all
+  view = new WebContentsView({ webPreferences: { partition: PART, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, spellcheck: true } });
+  view.setBackgroundColor("#ffffff");
+  const wc = view.webContents;
+  // pop-ups open in the same view; downloads, other apps and odd addresses don't happen at all
   wc.setWindowOpenHandler(({ url }) => { if (okUrl(url)) wc.loadURL(url); return { action: "deny" }; });
   wc.on("will-navigate", (e, url) => { if (!okUrl(url) && !/^about:blank/.test(url)) e.preventDefault(); });
   wc.session.on("will-download", (e) => e.preventDefault());
   wc.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));   // no camera, microphone, location or notifications
-  wc.on("page-title-updated", (_e, t) => { try { win.setTitle(`Jobs' browser: ${t}`.slice(0, 120)); } catch { /* closing */ } });
-  win.on("closed", () => { closedByUser = true; win = null; try { onClosed?.(); } catch { /* fine */ } });
-  win.once("ready-to-show", () => win?.showInactive());
-  return win;
+  wc.on("page-title-updated", (_e, t) => { try { floating?.setTitle(`Jobs' browser: ${t}`.slice(0, 120)); } catch { /* closing */ } });
+  place();
+  return view;
+}
+// put the view where it belongs: in its own window, over the panel, or out of sight (still laid out, so Jobs can work)
+function place() {
+  if (!view) return;
+  if (mode === "float" || !dockSeen) {
+    if (!floating || floating.isDestroyed()) {
+      const area = eScreen.getDisplayMatching(main && !main.isDestroyed() ? main.getBounds() : eScreen.getPrimaryDisplay().bounds).workArea;
+      const w = Math.min(1280, Math.round(area.width * 0.55)), h = Math.round(area.height * 0.92);
+      floating = new BaseWindow({ width: w, height: h, x: area.x + area.width - w - 8, y: area.y + Math.round(area.height * 0.04), title: "Jobs' browser", backgroundColor: "#ffffff" });
+      floating.removeMenu?.();
+      floating.on("resize", () => { const b = floating.getContentBounds(); view?.setBounds({ x: 0, y: 0, width: b.width, height: b.height }); });
+      floating.on("closed", () => { floating = null; if (!dockSeen) { close(); return; } if (mode === "float") { mode = "dock"; place(); onMode?.(mode); } });   // closing the window puts it back in the panel
+    }
+    try { main?.contentView.removeChildView(view); } catch { /* not there */ }
+    floating.contentView.addChildView(view);
+    const b = floating.getContentBounds(); view.setBounds({ x: 0, y: 0, width: b.width, height: b.height }); view.setVisible(true);
+    return;
+  }
+  if (floating && !floating.isDestroyed()) { try { floating.contentView.removeChildView(view); } catch { /* fine */ } const f = floating; floating = null; f.destroy(); }
+  if (!main || main.isDestroyed()) return;
+  if (!main.contentView.children.includes(view)) main.contentView.addChildView(view);
+  const z = main.webContents.getZoomFactor() || 1, cb = main.getContentBounds();
+  const r = rect || { x: Math.round(cb.width * 0.55), y: 90, width: Math.round(cb.width * 0.45), height: Math.max(300, cb.height - 120) };
+  settle = Date.now() + 350;
+  view.setBounds({ x: Math.round(r.x * (rect ? z : 1)), y: Math.round(r.y * (rect ? z : 1)), width: Math.max(1, Math.round(r.width * (rect ? z : 1))), height: Math.max(1, Math.round(r.height * (rect ? z : 1))) });
+  view.setVisible(!!rect);
 }
 
 // ---- runs inside the page, in our own world. Gives things a ref (e1, e2...) and describes the page in words. ----
@@ -142,17 +167,17 @@ const PAGE = String.raw`(() => {
 })()`;
 
 const inPage = async (code) => {
-  const wc = win.webContents;
+  const wc = view.webContents;
   return await wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `${PAGE};\n${code}` }], true);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function loaded(ms) {
-  const wc = win.webContents, end = Date.now() + ms;
+  const wc = view.webContents, end = Date.now() + ms;
   while (Date.now() < end && wc.isLoading()) await sleep(150);
   await sleep(300);
 }
 async function clickAt(x, y) {
-  const wc = win.webContents;
+  const wc = view.webContents;
   wc.sendInputEvent({ type: "mouseMove", x, y });
   wc.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
   await sleep(40);
@@ -161,7 +186,7 @@ async function clickAt(x, y) {
 
 // one command, as the server sends it; returns { ok, value?, data?, error? }
 async function one(c) {
-  const wc = win.webContents, T = JSON.stringify(String(c.target || ""));
+  const wc = view.webContents, T = JSON.stringify(String(c.target || ""));
   switch (c.command) {
     case "navigate": { const u = okUrl(c.url); if (!u) return { ok: false, error: { message: "Not a public web address." } }; wc.loadURL(u).catch(() => {}); await sleep(400); return { ok: true }; }
     case "wait": if (c.load) await loaded(Math.min(Number(c.timeout) || 15000, 20000)); else await sleep(Math.min(Math.max(Number(c.ms) || 500, 100), 6000)); return { ok: true };
@@ -174,6 +199,7 @@ async function one(c) {
     }
     case "select": { const why = await inPage(`window.__xe.select(${T}, ${JSON.stringify(String(c.values ?? ""))})`); return why ? { ok: false, error: { message: `Couldn't choose that: ${why}.` } } : { ok: true }; }
     case "check": case "uncheck": {
+      await sleep(Math.max(0, settle - Date.now()));
       const now = await inPage(`window.__xe.checked(${T})`);
       if (now === null) return { ok: false, error: { message: "That isn't on the page any more." } };
       const want = c.command === "check";
@@ -185,6 +211,7 @@ async function one(c) {
       return { ok: true };
     }
     case "click": {
+      await sleep(Math.max(0, settle - Date.now()));   // the panel just changed size: let the page lay itself out first
       const p = await inPage(`(() => { const el = window.__xe.get(${T}); return el ? window.__xe.center(el) : null; })()`);
       if (!p) return { ok: false, error: { message: "That isn't on the page any more." } };
       await sleep(120); await clickAt(p.x, p.y); await sleep(500); await loaded(8000);
@@ -211,32 +238,50 @@ async function one(c) {
 }
 
 // a batch of commands from the server; stops at the first that fails, like the cloud browser
-async function run(main, req) {
+async function run(m, req) {
   const cmds = (Array.isArray(req?.commands) ? req.commands : [req?.commands]).filter(Boolean).slice(0, 40);
-  if (cmds.some((c) => c.command === "close")) { try { win?.destroy(); } catch { /* gone */ } win = null; return { results: [{ ok: true }] }; }
-  if (!win || win.isDestroyed()) {
-    if (closedByUser && !cmds.some((c) => c.command === "navigate")) return { state: "failed", stopped: { message: "They closed Jobs' browser window." }, results: [{ ok: false, error: { message: "They closed Jobs' browser window." } }] };
-    ensure(main);
+  if (cmds.some((c) => c.command === "close")) { close(); return { results: [{ ok: true }] }; }
+  if (!view || view.webContents.isDestroyed()) {
+    if (closedByUser && !cmds.some((c) => c.command === "navigate")) return { state: "failed", stopped: { message: "They closed Jobs' browser." }, results: [{ ok: false, error: { message: "They closed Jobs' browser." } }] };
+    ensure(m);
   }
   const results = []; let state = "done";
   for (const c of cmds) {
     let r; try { r = await one(c); } catch (e) { r = { ok: false, error: { message: String(e?.message || e).slice(0, 160) } }; }
     results.push(r); if (!r.ok) { state = "failed"; break; }
   }
-  const wc = win.webContents, out = { state, results, page: { title: wc.getTitle(), url: wc.getURL() } };
+  const wc = view.webContents, out = { state, results, page: { title: wc.getTitle(), url: wc.getURL() } };
   if (req?.observe) { try { out.observe = { snapshot: String(await inPage(`window.__xe.snapshot()`) || "") }; } catch { out.observe = { snapshot: "" }; } }
   return out;
 }
 
-// the customer opens a page themselves from the Browser tab, or brings the window to the front
-function show(main, url) {
+// the customer opens a page themselves from the Browser tab, or brings it into view
+function show(m, url) {
   const u = url ? okUrl(url) : null;
-  ensure(main); if (u) win.webContents.loadURL(u).catch(() => {});
-  win.show(); win.focus(); return true;
+  ensure(m); if (u) view.webContents.loadURL(u).catch(() => {});
+  if (mode === "float") { floating?.show(); floating?.focus(); }
+  return true;
 }
-function state() { return { open: !!(win && !win.isDestroyed()), url: win && !win.isDestroyed() ? win.webContents.getURL() : "", title: win && !win.isDestroyed() ? win.webContents.getTitle() : "" }; }
-function close() { try { win?.destroy(); } catch { /* gone */ } win = null; return true; }
+// the Jobs page says where the panel is (CSS pixels in the Jobs window), or null when the panel is hidden or covered
+function dock(m, r) {
+  if (m && !m.isDestroyed()) main = m;
+  dockSeen = true;
+  rect = r && [r.x, r.y, r.width, r.height].every((n) => Number.isFinite(n)) && r.width > 40 && r.height > 40 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+  if (view && mode === "dock") place();
+  return true;
+}
+function setMode(m, want) { if (m && !m.isDestroyed()) main = m; mode = want === "float" ? "float" : "dock"; if (view) place(); onMode?.(mode); return mode; }
+function state() { const ok = !!(view && !view.webContents.isDestroyed()); return { open: ok, mode, url: ok ? view.webContents.getURL() : "", title: ok ? view.webContents.getTitle() : "" }; }
+function close() {
+  const v = view; view = null;
+  try { main?.contentView.removeChildView(v); } catch { /* fine */ }
+  if (floating && !floating.isDestroyed()) { const f = floating; floating = null; try { f.destroy(); } catch { /* fine */ } }
+  try { v?.webContents.close(); } catch { /* gone */ }
+  if (v) { closedByUser = true; try { onClosed?.(); } catch { /* fine */ } }
+  return true;
+}
 function forget() { const { session } = require("electron"); close(); return session.fromPartition(PART).clearStorageData().then(() => true).catch(() => false); }
 function onClose(cb) { onClosed = cb; }
+function onModeChange(cb) { onMode = cb; }
 
-module.exports = { run, show, state, close, forget, onClose, okUrl, _shell: shell };
+module.exports = { run, show, dock, setMode, state, close, forget, onClose, onModeChange, okUrl, _shell: shell };

@@ -203,6 +203,9 @@ ipcMain.on("jobs:computer-stop", () => computer.stop("You pressed Stop."));
 // ---- 13 Dec: Jobs' browser on this computer (see browser.js) ----
 ipcMain.handle("jobs:browser-run", (e, req) => (fromJobs(e) ? browser.run(win, req) : { state: "failed", results: [{ ok: false, error: { message: "Not allowed" } }] }));
 ipcMain.handle("jobs:browser-show", (e, url) => (fromJobs(e) ? browser.show(win, url) : false));
+ipcMain.handle("jobs:browser-dock", (e, r) => (fromJobs(e) ? browser.dock(win, r) : false));
+ipcMain.handle("jobs:browser-mode", (e, m) => (fromJobs(e) ? browser.setMode(win, m) : "dock"));
+browser.onModeChange((m) => { try { win?.webContents.send("jobs:browser-mode", m); } catch { /* fine */ } });
 ipcMain.handle("jobs:browser-state", (e) => (fromJobs(e) ? browser.state() : { open: false }));
 ipcMain.handle("jobs:browser-close", (e) => (fromJobs(e) ? browser.close() : false));
 ipcMain.handle("jobs:browser-forget", (e) => (fromJobs(e) ? browser.forget() : false));
