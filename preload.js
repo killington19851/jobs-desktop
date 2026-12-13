@@ -31,4 +31,13 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
     stop: (why) => ipcRenderer.invoke("jobs:computer-stop", why),
     onEnded: (cb) => ipcRenderer.on("jobs:computer-ended", (_e, why) => cb(why)),
   },
+  // 13 Dec: Jobs' browser as a real window on this computer (browser.js). The server decides each step and keeps the rules.
+  browser: {
+    run: (req) => ipcRenderer.invoke("jobs:browser-run", req),
+    show: (url) => ipcRenderer.invoke("jobs:browser-show", url),
+    state: () => ipcRenderer.invoke("jobs:browser-state"),
+    close: () => ipcRenderer.invoke("jobs:browser-close"),
+    forget: () => ipcRenderer.invoke("jobs:browser-forget"),
+    onClosed: (cb) => ipcRenderer.on("jobs:browser-closed", () => cb()),
+  },
 });

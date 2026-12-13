@@ -11,6 +11,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const computer = require("./computer");
+const browser = require("./browser");
 
 const SITE = process.env.JOBS_SITE || "https://xelyon.co.uk";   // the Xelyon site (3 Dec: was the old Lovable address); Your jobs lives at /jobs
 const START = `${SITE}/jobs?app=1&desktop=1`;
@@ -199,6 +200,13 @@ ipcMain.handle("jobs:computer-act", (e, a, confirmed) => (fromJobs(e) ? computer
 ipcMain.handle("jobs:computer-confirm", (e, q) => (fromJobs(e) ? computer.confirm(win, q) : false));
 ipcMain.handle("jobs:computer-stop", (e, why) => { if (fromJobs(e)) computer.stop(why); return true; });
 ipcMain.on("jobs:computer-stop", () => computer.stop("You pressed Stop."));
+// ---- 13 Dec: Jobs' browser on this computer (see browser.js) ----
+ipcMain.handle("jobs:browser-run", (e, req) => (fromJobs(e) ? browser.run(win, req) : { state: "failed", results: [{ ok: false, error: { message: "Not allowed" } }] }));
+ipcMain.handle("jobs:browser-show", (e, url) => (fromJobs(e) ? browser.show(win, url) : false));
+ipcMain.handle("jobs:browser-state", (e) => (fromJobs(e) ? browser.state() : { open: false }));
+ipcMain.handle("jobs:browser-close", (e) => (fromJobs(e) ? browser.close() : false));
+ipcMain.handle("jobs:browser-forget", (e) => (fromJobs(e) ? browser.forget() : false));
+browser.onClose(() => { try { win?.webContents.send("jobs:browser-closed"); } catch { /* fine */ } });
 ipcMain.handle("jobs:save-file", async (_e, name, bytes) => {
   const clean = String(name || "file").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 120) || "file";
   const first = folderList()[0];
@@ -249,6 +257,6 @@ else {
     startUpdates();
   });
   app.on("activate", show);
-  app.on("before-quit", () => { quitting = true; computer.stop("Jobs closed."); });
+  app.on("before-quit", () => { quitting = true; computer.stop("Jobs closed."); browser.close(); });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 }

@@ -25,6 +25,7 @@
     "copyright": "Xelyon, a trading name of Justin Boger",
     "files": [
       "bar-preload.js",
+      "browser.js",
       "build/icon.ico",
       "build/icon.png",
       "build/tray.png",
