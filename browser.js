@@ -71,6 +71,8 @@ function place() {
   const r = rect || { x: Math.round(cb.width * 0.55), y: 90, width: Math.round(cb.width * 0.45), height: Math.max(300, cb.height - 120) };
   settle = Date.now() + 350;
   view.setBounds({ x: Math.round(r.x * (rect ? z : 1)), y: Math.round(r.y * (rect ? z : 1)), width: Math.max(1, Math.round(r.width * (rect ? z : 1))), height: Math.max(1, Math.round(r.height * (rect ? z : 1))) });
+  // out of sight = far off the window (13 Dec: on Windows setVisible(false) alone left the page on screen)
+  if (!rect) { const b = view.getBounds(); view.setBounds({ x: -30000, y: 0, width: Math.max(b.width, 400), height: Math.max(b.height, 300) }); }
   view.setVisible(!!rect);
 }
 
