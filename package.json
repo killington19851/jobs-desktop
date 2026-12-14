@@ -11,7 +11,7 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
     "dist:mac": "electron-builder --mac dmg --universal --publish never",
-    "dist:linux": "electron-builder --linux AppImage --publish never",
+    "dist:linux": "electron-builder --linux AppImage deb --x64 --publish never",
     "dist:store": "electron-builder --win appx --x64 --publish never"
   },
   "devDependencies": {
@@ -66,7 +66,15 @@
     },
     "linux": {
       "icon": "build/icon.png",
-      "category": "Office"
+      "category": "Office",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "artifactName": "Jobs-Linux.${ext}",
+      "synopsis": "Jobs, your digital worker from Xelyon",
+      "maintainer": "Xelyon <hello@xelyon.co.uk>",
+      "executableName": "jobs-by-xelyon"
     },
     "publish": [
       {
@@ -92,7 +100,10 @@
     "asarUnpack": [
       "node_modules/@nut-tree-fork/**"
     ],
-    "afterPack": "./scripts/after-pack.js"
+    "afterPack": "./scripts/after-pack.js",
+    "deb": {
+      "packageName": "jobs-by-xelyon"
+    }
   },
   "repository": {
     "type": "git",

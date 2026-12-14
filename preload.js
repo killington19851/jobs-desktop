@@ -20,8 +20,10 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   listFolder: (id, rel) => ipcRenderer.invoke("jobs:list-folder", id, rel),
   readFrom: (id, rel) => ipcRenderer.invoke("jobs:read-from", id, rel),
   saveFile: (name, bytes) => ipcRenderer.invoke("jobs:save-file", name, bytes),
-  // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window
-  computer: {
+  // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window.
+  // 14 Dec: not offered on Linux yet (untested there, and its screen and input tools differ between X11 and Wayland),
+  // so the website hides "Use my computer" in the Linux app.
+  computer: process.platform === "linux" ? undefined : {
     start: (task, apps) => ipcRenderer.invoke("jobs:computer-start", task, apps),
     apps: () => ipcRenderer.invoke("jobs:computer-apps"),
     icons: (list) => ipcRenderer.invoke("jobs:computer-icons", list),
