@@ -15,6 +15,7 @@
 const { BaseWindow, WebContentsView, screen: eScreen, shell } = require("electron");
 
 let dockSeen = false, settle = 0;   // settle: when a resize has finished laying the page out again   // the Jobs page knows how to hold it (website from 13 Dec); until it says so, it's a window of its own
+let lastUrl = "";   // the last real page, so "Show it" on a fresh browser opens it again instead of a blank one
 let view = null, main = null, floating = null, mode = "dock", rect = null, closedByUser = false, onClosed = null, onMode = null;
 const PART = "persist:jobs-browser";
 const KEYS = { Enter: "Enter", Tab: "Tab", Escape: "Escape", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", PageUp: "PageUp", PageDown: "PageDown", Space: "Space", Backspace: "Backspace" };
@@ -42,6 +43,8 @@ function ensure(m) {
   wc.on("will-navigate", (e, url) => { if (!okUrl(url) && !/^about:blank/.test(url)) e.preventDefault(); });
   wc.session.on("will-download", (e) => e.preventDefault());
   wc.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));   // no camera, microphone, location or notifications
+  const seen = (_e, url) => { if (/^https?:/.test(url)) lastUrl = url; };
+  wc.on("did-navigate", seen); wc.on("did-navigate-in-page", seen);
   wc.on("dom-ready", () => void eyes()); wc.on("did-finish-load", () => void eyes());
   wc.on("page-title-updated", (_e, t) => { try { floating?.setTitle(`Jobs' browser: ${t}`.slice(0, 120)); } catch { /* closing */ } });
   place();
@@ -59,7 +62,7 @@ function place() {
       floating = new BaseWindow({ width: w, height: h, x: area.x + area.width - w - 8, y: area.y + Math.round(area.height * 0.04), title: "Jobs' browser", backgroundColor: "#ffffff" });
       floating.removeMenu?.();
       floating.on("resize", () => { const b = floating.getContentBounds(); view?.setBounds({ x: 0, y: 0, width: b.width, height: b.height }); });
-      floating.on("closed", () => { floating = null; if (!dockSeen) { close(); return; } if (mode === "float") { mode = "dock"; place(); onMode?.(mode); } });   // closing the window puts it back in the panel
+      floating.on("closed", () => { floating = null; if (mode === "float") { mode = "dock"; place(); onMode?.(mode); } });   // closing the window puts it back in the panel
     }
     try { main?.contentView.removeChildView(view); } catch { /* not there */ }
     floating.contentView.addChildView(view);
@@ -323,7 +326,10 @@ async function run(m, req) {
 // the customer opens a page themselves from the Browser tab, or brings it into view
 function show(m, url) {
   const u = url ? okUrl(url) : null;
-  ensure(m); if (u) view.webContents.loadURL(u).catch(() => {});
+  ensure(m);
+  // 14 Dec (Justin: "clicking show it makes the page go white"): a browser that was closed comes back empty; open the last page
+  const go = u || (!/^https?:/.test(view.webContents.getURL()) ? okUrl(lastUrl) : null);
+  if (go) view.webContents.loadURL(go).catch(() => {});
   if (mode === "float") { floating?.show(); floating?.focus(); }
   return true;
 }
@@ -342,6 +348,7 @@ function close() {
   try { main?.contentView.removeChildView(v); } catch { /* fine */ }
   if (floating && !floating.isDestroyed()) { const f = floating; floating = null; try { f.destroy(); } catch { /* fine */ } }
   try { v?.webContents.close(); } catch { /* gone */ }
+  if (mode === "float") { mode = "dock"; try { onMode?.(mode); } catch { /* fine */ } }   // closed is closed: the panel stops saying "in its own window"
   if (v) { closedByUser = true; try { onClosed?.(); } catch { /* fine */ } }
   return true;
 }
