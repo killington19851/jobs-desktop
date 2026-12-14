@@ -50,7 +50,9 @@ function ensure(m) {
 // put the view where it belongs: in its own window, over the panel, or out of sight (still laid out, so Jobs can work)
 function place() {
   if (!view) return;
-  if (mode === "float" || !dockSeen) {
+  // 14 Dec (Justin: "when i close and restart jobs the browser window opens up"): a window of its own only when they pop it
+  // out. Until the Jobs page has said where the panel is, the page waits out of sight; the panel shows it once it opens.
+  if (mode === "float") {
     if (!floating || floating.isDestroyed()) {
       const area = eScreen.getDisplayMatching(main && !main.isDestroyed() ? main.getBounds() : eScreen.getPrimaryDisplay().bounds).workArea;
       const w = Math.min(1280, Math.round(area.width * 0.55)), h = Math.round(area.height * 0.92);
