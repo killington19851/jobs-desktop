@@ -208,6 +208,16 @@ const EYE = String.raw`(() => {
     for (const [el, m] of marks) { if (!el.isConnected) { m.host.remove(); marks.delete(el); } else place(el, m.host); }
   };
   window.__xeHidePw = () => { let n = 0; for (const [el, m] of marks) if (el.type !== "password") { el.type = "password"; m.b.innerHTML = EYE_ON; m.b.setAttribute("aria-label", "Show password"); m.b.title = "Show password"; n++; } return n; };
+  // 14 Dec (Justin, Messenger): some sites (Facebook) only scramble and send the password properly while the box is a password
+  // box; shown as text, Facebook's scrambled copy was left in the box and the log-in failed. So a shown password is hidden
+  // again just before anything is sent: a form submitting, Enter, or a click on a button or link. Runs before the page's own
+  // handlers (capture), and never reads the password.
+  const beforeSend = (e) => {
+    if (e.type === "keydown" && e.key !== "Enter") return;
+    if (e.type === "click" && !(e.target && e.target.closest && e.target.closest('button, input[type="submit"], input[type="button"], [role="button"], a'))) return;
+    window.__xeHidePw();
+  };
+  for (const t of ["submit", "keydown", "click"]) window.addEventListener(t, beforeSend, true);
   scan();
   // only new boxes or a box's type changing; our own buttons moving don't count (that would go round in circles)
   let queued = false;
