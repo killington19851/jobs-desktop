@@ -10,6 +10,7 @@ const { app: eApp, BrowserWindow, desktopCapturer, dialog, globalShortcut, scree
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+const bg = require("./bg");   // 16 Dec: working in one app in the background (Windows)
 let nut = null;
 const loadNut = () => { if (!nut) nut = require("@nut-tree-fork/nut-js"); return nut; };
 
@@ -21,16 +22,16 @@ const LAUNCHER = /^(|program manager|search|start|taskbar|start menu|dock|finder
 // what counts as "final": Jobs must ask first (the server's model is told to as well; this catches what it misses)
 const FINAL_KEYS = /^(return|enter|kp_enter)$/i;
 
-let run = null;   // { task, apps: string[], steps, started, bar, scale, shotW, shotH, onEnd, selfKey, refused }
+let run = null;   // { task, apps: string[], steps, started, bar, scale, shotW, shotH, onEnd, selfKey, refused, mode, hwnd, src, frame, fx, fy, last }
 
-function bar(win) {
+function bar(win, line) {
   const d = eScreen.getPrimaryDisplay().workArea;
   const b = new BrowserWindow({ width: 460, height: 52, x: Math.round(d.x + d.width / 2 - 230), y: d.y + 8, frame: false, resizable: false, movable: true, alwaysOnTop: true,
     skipTaskbar: true, focusable: false, transparent: false, backgroundColor: "#16181d", show: false, webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, "bar-preload.js") } });
   b.setAlwaysOnTop(true, "screen-saver");
   b.setContentProtection(true);   // never in Jobs's screenshots, so it can't be clicked by mistake
   b.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><html><body style="margin:0;font:600 14px system-ui,Segoe UI,sans-serif;color:#fff;background:#16181d;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;height:52px;-webkit-app-region:drag;user-select:none">
-<span style="width:10px;height:10px;border-radius:50%;background:#ff5a4f;box-shadow:0 0 0 4px rgba(255,90,79,.25)"></span><span style="flex:1">Jobs is using your computer<br><span style="font-weight:400;font-size:12px;opacity:.8">Press Esc or Stop to end it</span></span>
+<span style="width:10px;height:10px;border-radius:50%;background:#ff5a4f;box-shadow:0 0 0 4px rgba(255,90,79,.25)"></span><span style="flex:1">${line ? String(line).replace(/[<>&"]/g, "") : "Jobs is using your computer"}<br><span style="font-weight:400;font-size:12px;opacity:.8">${line ? "Keep working. Press Stop to end it" : "Press Esc or Stop to end it"}</span></span>
 <button onclick="window.bar.stop()" style="-webkit-app-region:no-drag;border:0;border-radius:8px;padding:8px 16px;background:#fff;color:#16181d;font:700 14px system-ui,sans-serif;cursor:pointer">Stop</button></body></html>`));
   b.once("ready-to-show", () => b.showInactive());
   return b;
@@ -127,16 +128,57 @@ async function start(win, task, apps) {
   if (!t) return { ok: false, error: "Say what Jobs should do." };
   if (!list.length) return { ok: false, error: "Name the apps Jobs may use, for example Excel or Notepad." };
   try { loadNut(); } catch { return { ok: false, error: "This computer can't be controlled by Jobs yet. Update Jobs and try again." } }
-  const r = await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Let Jobs do it", "Cancel"],
-    message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\nJobs never opens password managers, banking or payment pages, or system settings, and it asks you here before anything that sends, buys, deletes or agrees to something.` });
-  if (r.response !== 0) return { ok: false, error: "cancelled" };
-  run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0 };
+  // 16 Dec: on Windows, Jobs can work in one app in the background while the person keeps using the computer
+  const canBg = process.platform === "win32" && bg.ok();
+  const never = "Jobs never opens password managers, banking or payment pages, or system settings, and it asks you here before anything that sends, buys, deletes or agrees to something.";
+  const r = canBg
+    ? await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 0, cancelId: 2, buttons: ["In the background", "Take over the screen", "Cancel"],
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.\n\nIn the background (new): Jobs works inside ${list[0]} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA bar at the top of the screen shows it's working, with Stop. ${never}` })
+    : await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Let Jobs do it", "Cancel"],
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\n${never}` });
+  const background = canBg && r.response === 0, full = canBg ? r.response === 1 : r.response === 0;
+  if (!background && !full) return { ok: false, error: "cancelled" };
+  if (background) {
+    let found = await bgWindow(list);
+    if (!found) { try { await frontApp(list); } catch { /* fine */ } await new Promise((res) => setTimeout(res, 1500)); found = await bgWindow(list); }
+    if (!found) return { ok: false, error: `Open ${list[0]} first, then try again.` };
+    try { bg.restore(found.hwnd); } catch { /* fine */ }
+    run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win, `Jobs is working in ${found.name.slice(0, 40)}`), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", hwnd: found.hwnd, src: found.id, last: 0 };
+    return { ok: true, mode: "background" };
+  }
+  run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "full" };
+  await goFull(list);
+  return { ok: true };
+}
+// the screen-taking way: Esc stops it, the Jobs window steps aside and the app comes to the front
+async function goFull(list) {
   globalShortcut.register("Escape", () => { if (run && !run.selfKey) end("You pressed Esc."); });
-  win.minimize();   // out of the way; it keeps working in the background
+  run.win?.minimize();   // out of the way; it keeps working in the background
   await new Promise((res) => setTimeout(res, 600));
   try { await frontApp(list); } catch { /* Jobs can still open it from the Start menu */ }
   await new Promise((res) => setTimeout(res, 300));
-  return { ok: true };
+}
+// the window of one of the chosen apps (never one on the never-list), from Windows' list of windows
+async function bgWindow(list) {
+  const wants = list.map((a) => a.toLowerCase());
+  const srcs = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } });
+  for (const a of wants) for (const sc of srcs) {
+    const n = String(sc.name || ""), h = bg.hwndOf(sc.id);
+    if (h && n && !NEVER.test(n) && !SYS_WIN.test(n) && n.toLowerCase().includes(a) && !/^jobs$/i.test(n)) return { hwnd: h, id: sc.id, name: n };
+  }
+  return null;
+}
+// a step background mode can't do: ask, and if they agree, take over the screen for the rest of the task
+async function needFull(what) {
+  const r = await dialog.showMessageBox({ type: "question", title: "Jobs is asking", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Yes, take over the screen", "No, stay in the background"],
+    message: `To ${what}, Jobs needs to take over the screen. Is that OK?`, detail: `Task: ${run?.task || ""}\n\nJobs will move the mouse and type for the rest of this task, so don't use the computer meanwhile. Press Esc to stop it.` });
+  if (!run) return { ok: false, error: "Jobs isn't using the computer any more.", stopped: true };
+  if (r.response !== 0) return { ok: false, error: "The person kept Jobs in the background, so that step can't be done here. Do it another way (for example with the app's menus or buttons), or finish and say what's left." };
+  run.mode = "full";
+  try { run.bar?.destroy(); } catch { /* fine */ }
+  run.bar = bar(run.win);
+  await goFull(run.apps);
+  return { ok: false, error: "Jobs now has the whole screen for the rest of this task. Take a new screenshot first: from now on screenshots and coordinates cover the whole screen." };
 }
 
 async function activeTitle() {
@@ -151,6 +193,7 @@ function allowedTitle(title) {
 // a screenshot of the main screen, scaled to fit 1280x800 (the size the model works in); coordinates come back in that size
 async function shot() {
   if (!run) return null;
+  if (run.mode === "bg") return bgShot();
   const d = eScreen.getPrimaryDisplay(), W = d.size.width, H = d.size.height;
   const s = Math.min(1, SHOT_W / W, SHOT_H / H), w = Math.round(W * s), h = Math.round(H * s);
   const src = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: w, height: h } }))[0];
@@ -158,9 +201,28 @@ async function shot() {
   run.scale = s; run.shotW = w; run.shotH = h;
   return { data: src.thumbnail.toJPEG(80).toString("base64"), w, h, window: await activeTitle() };
 }
+// background mode: the chosen app's window on its own, even when other windows cover it
+async function bgShot(full) {
+  if (!bg.alive(run.hwnd)) { end("The app's window was closed."); return null; }
+  bg.restore(run.hwnd);
+  const f = bg.frame(run.hwnd), s = full ? 1 : Math.min(1, SHOT_W / Math.max(1, f.w), SHOT_H / Math.max(1, f.h));
+  const src = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: Math.max(1, Math.round(f.w * s)), height: Math.max(1, Math.round(f.h * s)) } })).find((x) => x.id === run.src);
+  if (!src || src.thumbnail.isEmpty()) return null;
+  const z = src.thumbnail.getSize();
+  if (!full) { run.frame = f; run.fx = f.w / z.width; run.fy = f.h / z.height; run.shotW = z.width; run.shotH = z.height; }
+  return { img: src.thumbnail, data: src.thumbnail.toJPEG(80).toString("base64"), w: z.width, h: z.height, window: bg.title(run.hwnd),
+    note: `This screenshot shows only the "${bg.title(run.hwnd).slice(0, 60)}" window, not the whole screen: Jobs works in it in the background while the person keeps using their computer, and coordinates are in this picture. Clicks, typing, scrolling and single keys (Enter, Tab, arrows, Backspace, Escape) work. Key combinations such as Ctrl+S, and dragging, need the whole screen and the person is asked first, so use the app's menus and buttons where you can.` };
+}
 async function zoom(region) {
   const [x0, y0, x1, y1] = (region || []).map(Number);
   if (![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) return null;
+  if (run.mode === "bg") {
+    const s = await bgShot(true); if (!s || !run.fx) return null;
+    const z = s.img.getSize(), kx = z.width / run.shotW, ky = z.height / run.shotH;
+    const crop = s.img.crop({ x: Math.round(x0 * kx), y: Math.round(y0 * ky), width: Math.max(1, Math.round((x1 - x0) * kx)), height: Math.max(1, Math.round((y1 - y0) * ky)) });
+    const big = crop.getSize().width > 1280 ? crop.resize({ width: 1280 }) : crop;
+    return { data: big.toJPEG(85).toString("base64") };
+  }
   const d = eScreen.getPrimaryDisplay(), W = d.size.width, H = d.size.height, s = run.scale || 1;
   const src = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } }))[0];
   if (!src) return null;
@@ -198,6 +260,7 @@ async function act(a, confirmed) {
   const { mouse, keyboard, Button, straightTo } = loadNut();
   try {
     if (name === "screenshot") { const s = await shot(); return s ? { ok: true, image: s.data, window: s.window } : { ok: false, error: "No screenshot." }; }
+    if (run.mode === "bg") return await bgAct(name, i, confirmed);
     if (name === "zoom") { const z = await zoom(i.region); return z ? { ok: true, image: z.data } : { ok: false, error: "That area can't be shown." }; }
     if (name === "cursor_position") { const p = await mouse.getPosition(); const s = run.scale || 1; return { ok: true, text: `X=${Math.round(p.x * s)}, Y=${Math.round(p.y * s)}` }; }
     if (name === "wait") { await new Promise((r) => setTimeout(r, Math.min(10, Math.max(0, Number(i.duration) || 1)) * 1000)); return { ok: true, text: "OK" }; }
@@ -249,6 +312,49 @@ async function act(a, confirmed) {
   } catch (e) { return { ok: false, error: String(e?.message || e).slice(0, 200) }; }
 }
 
+// one step in background mode: sent to the chosen window as window messages; the real mouse and keyboard aren't used
+async function bgAct(name, i, confirmed) {
+  if (!bg.alive(run.hwnd)) { end("The app's window was closed."); return { ok: false, error: "The app's window was closed.", stopped: true }; }
+  const title = bg.title(run.hwnd), okWin = allowedTitle(title);
+  if (!okWin.ok) {
+    if (okWin.hard) { end(okWin.why); return { ok: false, error: okWin.why, stopped: true }; }
+    if (/^jobs is/i.test(title) || !title) { /* an app with no title yet: allowed, it's the window they chose */ }
+    else { end(`The window changed to "${title.slice(0, 60)}", which isn't one of the apps you let Jobs use.`); return { ok: false, error: okWin.why, stopped: true }; }
+  }
+  if (!run.fx) await bgShot();
+  const pt = (c) => Array.isArray(c) && c.length === 2 ? { x: Math.round(run.frame.x + Number(c[0]) * run.fx), y: Math.round(run.frame.y + Number(c[1]) * run.fy) } : null;
+  if (name === "cursor_position") return { ok: true, text: "In the background Jobs doesn't use the mouse pointer, so there's no position. Click where you need to." };
+  if (["left_click", "right_click", "middle_click", "double_click", "triple_click"].includes(name)) {
+    if (i.text) return needFull("hold a key while clicking");
+    const p = pt(i.coordinate); if (!p) return { ok: false, error: "Say where to click." };
+    const t = await bg.click(run.hwnd, p.x, p.y, name.split("_")[0]); run.last = t.h;
+    return { ok: true, text: "OK" };
+  }
+  if (name === "mouse_move") { const p = pt(i.coordinate); if (p) bg.move(run.hwnd, p.x, p.y); return { ok: true, text: "OK" }; }
+  if (name === "left_click_drag" || name === "left_mouse_down" || name === "left_mouse_up" || name === "hold_key") return needFull("drag or hold the mouse");
+  if (name === "scroll") {
+    const p = pt(i.coordinate) || { x: run.frame.x + Math.round(run.frame.w / 2), y: run.frame.y + Math.round(run.frame.h / 2) };
+    bg.scroll(run.hwnd, p.x, p.y, String(i.scroll_direction || "down"), (Math.min(20, Math.max(1, Number(i.scroll_amount) || 3))) * 3);
+    return { ok: true, text: "OK" };
+  }
+  if (name === "type") {
+    const t = String(i.text ?? "");
+    if (t.length > 4000) return { ok: false, error: "That's too much to type at once. Type it in parts." };
+    if (t.includes("\n") && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) return { ok: false, needConfirm: `Type a new line (Enter) in "${title.slice(0, 60)}"? That may send something.` };
+    await bg.type(run.hwnd, t, run.last);
+    return { ok: true, text: "OK" };
+  }
+  if (name === "key") {
+    const txt = String(i.text || "");
+    if (bg.vkOf(txt) === null) return needFull(`press ${txt}`);
+    if (FINAL_KEYS.test(txt) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) return { ok: false, needConfirm: `Press Enter in "${title.slice(0, 60)}"? That may send something.` };
+    const times = Math.min(30, Math.max(1, Number(i.repeat) || 1));
+    for (let n = 0; n < times; n++) { bg.key(run.hwnd, txt, run.last); await new Promise((r) => setTimeout(r, 15)); }
+    return { ok: true, text: "OK" };
+  }
+  return { ok: false, error: `Jobs can't do "${name}" in the background.` };
+}
+
 async function confirm(win, question) {
   if (!run) return false;
   run.bar?.hide();
@@ -257,4 +363,4 @@ async function confirm(win, question) {
   return r.response === 0;
 }
 
-module.exports = { start, apps, icons, shot, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
+module.exports = { start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
