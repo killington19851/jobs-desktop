@@ -37,6 +37,9 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   win.removeMenu();
+  win.on("resize", () => setTimeout(paintOverlay, 60));
+  win.on("maximize", () => setTimeout(paintOverlay, 60));
+  win.on("unmaximize", () => setTimeout(paintOverlay, 60));
   // Ctrl+R / Cmd+R / F5 reloads the page, to pick up website changes without quitting
   win.webContents.on("before-input-event", (e, input) => {
     if (input.type === "keyDown" && (input.key === "F5" || ((input.control || input.meta) && input.key.toLowerCase() === "r"))) { e.preventDefault(); win.webContents.reload(); }
@@ -141,9 +144,17 @@ ipcMain.handle("jobs:open-folder", () => { const f = load().folder; if (f) shell
 // always opens the computer's own Save window, so the customer picks the place and the name. Nothing outside the added
 // folders is listed or read, hidden files are skipped, and nothing it reads is ever run.
 const PLATFORM = process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "Mac" : "Linux";
-ipcMain.handle("jobs:titlebar", (_e, color, symbol) => {
-  const hex = /^#[0-9a-f]{6}$/i;
-  if (process.platform === "win32" && win && hex.test(String(color)) && hex.test(String(symbol))) try { win.setTitleBarOverlay({ color, symbolColor: symbol, height: 40 }); } catch { /* older Electron */ }
+// 16 Dec (Justin: the corner by the window buttons "still looks a little glitched"): the buttons' strip was 40 px while
+// Jobs's top bar is taller, so the strip stopped part-way down the bar and Windows left black specks at its edges. The
+// page now says how tall its bar is, and the strip is drawn again after every resize so no edge is left unpainted.
+let overlay = null;
+const paintOverlay = () => { if (process.platform === "win32" && win && overlay) try { win.setTitleBarOverlay(overlay); } catch { /* older Electron */ } };
+ipcMain.handle("jobs:titlebar", (_e, color, symbol, height) => {
+  const hex = /^#[0-9a-f]{6}$/i, h = Math.round(Number(height));
+  if (process.platform === "win32" && win && hex.test(String(color)) && hex.test(String(symbol))) {
+    overlay = { color, symbolColor: symbol, height: h >= 32 && h <= 72 ? h : 40 };
+    paintOverlay();
+  }
   return true;
 });
 ipcMain.handle("jobs:machine", () => ({ name: os.hostname().replace(/\.local$/, "").slice(0, 60), os: PLATFORM }));

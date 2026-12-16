@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   onFolderFile: (cb) => ipcRenderer.on("jobs:folder-file", (_e, f) => cb(f)),
   // 5 Dec: the window's own buttons sit in Jobs's top bar ("overlay" on Windows, "inset" on a Mac)
   frame: process.platform === "win32" ? "overlay" : process.platform === "darwin" ? "inset" : "native",
-  titleBar: (color, symbol) => ipcRenderer.invoke("jobs:titlebar", color, symbol),
+  titleBar: (color, symbol, height) => ipcRenderer.invoke("jobs:titlebar", color, symbol, height),
   // 5 Dec: this computer's name, folders the customer lets Jobs use, and saving through the Save window
   machine: () => ipcRenderer.invoke("jobs:machine"),
   folders: () => ipcRenderer.invoke("jobs:folders"),
