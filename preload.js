@@ -10,7 +10,10 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   readFile: (name) => ipcRenderer.invoke("jobs:read-file", name),
   onFolderFile: (cb) => ipcRenderer.on("jobs:folder-file", (_e, f) => cb(f)),
   // 5 Dec: the window's own buttons sit in Jobs's top bar ("overlay" on Windows, "inset" on a Mac)
-  frame: process.platform === "win32" ? "overlay" : process.platform === "darwin" ? "inset" : "native",
+  // 16 Dec: "custom" on Windows: the page draws its own minimise, maximise and close (no black border when maximised)
+  frame: process.platform === "win32" ? "custom" : process.platform === "darwin" ? "inset" : "native",
+  win: (what) => ipcRenderer.invoke("jobs:win", what),
+  onWinState: (cb) => ipcRenderer.on("jobs:win-state", (_e, max) => cb(!!max)),
   titleBar: (color, symbol, height) => ipcRenderer.invoke("jobs:titlebar", color, symbol, height),
   // 5 Dec: this computer's name, folders the customer lets Jobs use, and saving through the Save window
   machine: () => ipcRenderer.invoke("jobs:machine"),

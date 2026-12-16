@@ -30,16 +30,18 @@ function createWindow() {
     // 5 Dec (Justin: the window buttons in the menu bar): Jobs's own top bar is the title bar. On Windows, Windows draws its
     // real minimise, maximise and close buttons over the right of it (so Snap layouts still work); on a Mac the coloured
     // buttons sit top left. The page says which colours to use (jobs:titlebar), so they match light and dark.
-    ...(process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#f8f5ef", symbolColor: "#1e2a44", height: 40 } }
+    // 16 Dec (Justin: the buttons sat over a black border when the window was maximised): on Windows the window has no
+    // frame of its own any more and Jobs's page draws its own minimise, maximise and close (jobs:win), so they always line
+    // up with the top bar. Windows' Snap still works with Win+arrow keys and by dragging the top bar.
+    ...(process.platform === "win32" ? { frame: false }
       : process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } } : {}),
     // a bold "J" at taskbar and title-bar sizes, the full "Jobs" when larger (3 Dec)
     icon: path.join(__dirname, "build", process.platform === "win32" ? "icon.ico" : "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   win.removeMenu();
-  win.on("resize", () => setTimeout(paintOverlay, 60));
-  win.on("maximize", () => setTimeout(paintOverlay, 60));
-  win.on("unmaximize", () => setTimeout(paintOverlay, 60));
+  const tellState = () => { try { win.webContents.send("jobs:win-state", win.isMaximized()); } catch { /* closing */ } };
+  win.on("maximize", tellState); win.on("unmaximize", tellState);
   // Ctrl+R / Cmd+R / F5 reloads the page, to pick up website changes without quitting
   win.webContents.on("before-input-event", (e, input) => {
     if (input.type === "keyDown" && (input.key === "F5" || ((input.control || input.meta) && input.key.toLowerCase() === "r"))) { e.preventDefault(); win.webContents.reload(); }
@@ -149,6 +151,14 @@ const PLATFORM = process.platform === "win32" ? "Windows" : process.platform ===
 // page now says how tall its bar is, and the strip is drawn again after every resize so no edge is left unpainted.
 let overlay = null;
 const paintOverlay = () => { if (process.platform === "win32" && win && overlay) try { win.setTitleBarOverlay(overlay); } catch { /* older Electron */ } };
+// the page's own window buttons (Windows): minimise, maximise or restore, close; and whether it's maximised
+ipcMain.handle("jobs:win", (e, what) => {
+  if (!win || !fromJobs(e)) return false;
+  if (what === "min") win.minimize();
+  else if (what === "max") { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+  else if (what === "close") win.close();
+  return win.isMaximized();
+});
 ipcMain.handle("jobs:titlebar", (_e, color, symbol, height) => {
   const hex = /^#[0-9a-f]{6}$/i, h = Math.round(Number(height));
   if (process.platform === "win32" && win && hex.test(String(color)) && hex.test(String(symbol))) {
