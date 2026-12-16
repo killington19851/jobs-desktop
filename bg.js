@@ -1,0 +1,111 @@
+// Jobs using one app in the BACKGROUND on Windows (16 Dec 2026, Justin: "lets build that", after seeing Claude look at the
+// Jobs window without taking over the screen). The person keeps using their computer while Jobs works in one window:
+//   - pictures come from that window alone, even when other windows cover it (Windows' own window capture)
+//   - clicks, typing, single keys and scrolling go to that window as window messages, not through the real mouse and
+//     keyboard, so the person's mouse and typing are never touched
+//   - steps that can't be sent this way (key combinations like Ctrl+S, dragging, apps that ignore window messages) make
+//     computer.js ask the person before it takes over the screen
+// Windows only. Everything here acts on one window handle that computer.js has already checked against the person's
+// chosen apps and the never-list, and computer.js checks its title again before every step.
+let k = null, U = null, D = null;
+function load() {
+  if (U) return U;
+  if (process.platform !== "win32") throw new Error("Background mode is Windows only.");
+  k = require("koffi");
+  k.struct("XE_RECT", { left: "int32", top: "int32", right: "int32", bottom: "int32" });
+  k.struct("XE_POINT", { x: "int32", y: "int32" });
+  k.struct("XE_GUITHREADINFO", { cbSize: "uint32", flags: "uint32", hwndActive: "intptr", hwndFocus: "intptr", hwndCapture: "intptr", hwndMenuOwner: "intptr", hwndMoveSize: "intptr", hwndCaret: "intptr", rcCaret: "XE_RECT" });
+  const u = k.load("user32.dll"), d = k.load("dwmapi.dll");
+  U = {
+    IsWindow: u.func("bool __stdcall IsWindow(intptr hWnd)"),
+    IsIconic: u.func("bool __stdcall IsIconic(intptr hWnd)"),
+    ShowWindow: u.func("bool __stdcall ShowWindow(intptr hWnd, int nCmdShow)"),
+    GetWindowRect: u.func("bool __stdcall GetWindowRect(intptr hWnd, _Out_ XE_RECT *r)"),
+    ScreenToClient: u.func("bool __stdcall ScreenToClient(intptr hWnd, _Inout_ XE_POINT *p)"),
+    ChildWindowFromPointEx: u.func("intptr __stdcall ChildWindowFromPointEx(intptr hWnd, XE_POINT p, uint32 flags)"),
+    PostMessageW: u.func("bool __stdcall PostMessageW(intptr hWnd, uint32 msg, uintptr wParam, intptr lParam)"),
+    GetWindowThreadProcessId: u.func("uint32 __stdcall GetWindowThreadProcessId(intptr hWnd, _Out_ uint32 *pid)"),
+    GetGUIThreadInfo: u.func("bool __stdcall GetGUIThreadInfo(uint32 tid, _Inout_ XE_GUITHREADINFO *gui)"),
+    GetWindowTextW: u.func("int __stdcall GetWindowTextW(intptr hWnd, _Out_ uint16 *buf, int max)"),
+    MapVirtualKeyW: u.func("uint32 __stdcall MapVirtualKeyW(uint32 code, uint32 type)"),
+  };
+  D = { DwmGetWindowAttribute: d.func("int32 __stdcall DwmGetWindowAttribute(intptr hWnd, uint32 attr, _Out_ XE_RECT *r, uint32 size)") };
+  return U;
+}
+const ok = () => { try { load(); return true; } catch { return false; } };
+// "window:123456:0" (desktopCapturer's id on Windows) → a window handle koffi can pass
+const hwndOf = (sourceId) => { const m = /^window:(\d+):/.exec(String(sourceId || "")); if (!m) return null; load(); return k.as(BigInt(m[1]) === 0n ? null : Number(m[1]), "intptr") ?? null; };
+const handle = (n) => { load(); return k.decode(Buffer.from(new BigUint64Array([BigInt(n)]).buffer), "intptr"); };
+function title(h) { const U = load(); const buf = new Uint16Array(256); const n = U.GetWindowTextW(h, buf, 256); return String.fromCharCode(...buf.slice(0, Math.max(0, n))); }
+// the window as it shows on screen (without the invisible resize border Windows 10 and 11 add)
+function frame(h) {
+  const U = load(), r = {};
+  if (D.DwmGetWindowAttribute(h, 9, r, 16) !== 0 || r.right <= r.left) U.GetWindowRect(h, r);   // 9 = DWMWA_EXTENDED_FRAME_BOUNDS
+  return { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top };
+}
+function restore(h) { const U = load(); if (U.IsIconic(h)) U.ShowWindow(h, 4); }   // 4 = SW_SHOWNOACTIVATE: back on screen, not in front
+// the deepest visible child control under a screen point, and the point in its own coordinates
+function target(top, sx, sy) {
+  const U = load(); let h = top;
+  for (let i = 0; i < 12; i++) {
+    const p = { x: sx, y: sy }; U.ScreenToClient(h, p);
+    const c = U.ChildWindowFromPointEx(h, p, 1 | 2 | 4);   // skip invisible, disabled and transparent
+    if (!c || Number(c) === Number(h)) break;
+    h = c;
+  }
+  const p = { x: sx, y: sy }; U.ScreenToClient(h, p);
+  return { h, x: p.x, y: p.y };
+}
+const lp = (x, y) => ((y & 0xffff) << 16) | (x & 0xffff);
+const post = (h, msg, w, l) => { load().PostMessageW(h, msg, w, l); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function click(top, sx, sy, kind) {
+  const t = target(top, sx, sy), l = lp(t.x, t.y);
+  post(t.h, 0x0200, 0, l);   // WM_MOUSEMOVE
+  if (kind === "right") { post(t.h, 0x0204, 2, l); await sleep(30); post(t.h, 0x0205, 0, l); return t; }
+  if (kind === "middle") { post(t.h, 0x0207, 0x10, l); await sleep(30); post(t.h, 0x0208, 0, l); return t; }
+  post(t.h, 0x0201, 1, l); await sleep(30); post(t.h, 0x0202, 0, l);   // WM_LBUTTONDOWN / UP
+  if (kind === "double" || kind === "triple") { await sleep(40); post(t.h, 0x0203, 1, l); await sleep(30); post(t.h, 0x0202, 0, l); }   // WM_LBUTTONDBLCLK
+  if (kind === "triple") { await sleep(40); post(t.h, 0x0201, 1, l); await sleep(30); post(t.h, 0x0202, 0, l); }
+  return t;
+}
+function move(top, sx, sy) { const t = target(top, sx, sy); post(t.h, 0x0200, 0, lp(t.x, t.y)); }
+function scroll(top, sx, sy, dir, clicks) {
+  const t = target(top, sx, sy), n = Math.max(1, Math.min(30, clicks)), delta = (dir === "up" || dir === "left" ? 120 : -120) * n;
+  post(t.h, dir === "left" || dir === "right" ? 0x020e : 0x020a, (delta & 0xffff) << 16, lp(sx, sy));   // WM_MOUSEHWHEEL / WM_MOUSEWHEEL take screen points
+}
+// where typing goes: the control that has the keyboard in that app (it keeps it while the app is in the background)
+function focusOf(top, fallback) {
+  const U = load(), pid = [0], tid = U.GetWindowThreadProcessId(top, pid);
+  const g = { cbSize: k.sizeof("XE_GUITHREADINFO"), flags: 0, hwndActive: 0, hwndFocus: 0, hwndCapture: 0, hwndMenuOwner: 0, hwndMoveSize: 0, hwndCaret: 0, rcCaret: { left: 0, top: 0, right: 0, bottom: 0 } };
+  return U.GetGUIThreadInfo(tid, g) && g.hwndFocus ? g.hwndFocus : (fallback || top);
+}
+async function type(top, text, fallback) {
+  const h = focusOf(top, fallback);
+  for (const ch of String(text)) {
+    if (ch === "\n") { key(top, "return", fallback); await sleep(8); continue; }
+    for (let i = 0; i < ch.length; i++) post(h, 0x0102, ch.charCodeAt(i), 1);   // WM_CHAR, one UTF-16 unit at a time
+    await sleep(4);
+  }
+}
+const VK = { return: 0x0d, enter: 0x0d, kp_enter: 0x0d, tab: 0x09, escape: 0x1b, esc: 0x1b, backspace: 0x08, delete: 0x2e, del: 0x2e, space: 0x20, up: 0x26, down: 0x28, left: 0x25, right: 0x27,
+  home: 0x24, end: 0x23, page_up: 0x21, prior: 0x21, page_down: 0x22, next: 0x22, insert: 0x2d };
+// one key, no Ctrl, Alt, Shift or Windows key with it (those need the real keyboard); null if it can't be sent this way
+function vkOf(name) {
+  const n = String(name || "").trim().toLowerCase();
+  if (n.includes("+")) return null;
+  if (VK[n] !== undefined) return VK[n];
+  if (/^f([1-9]|1[0-9]|2[0-4])$/.test(n)) return 0x6f + Number(n.slice(1));
+  return null;
+}
+function key(top, name, fallback) {
+  const vk = vkOf(name); if (vk === null) return false;
+  const U = load(), h = focusOf(top, fallback), sc = U.MapVirtualKeyW(vk, 0) & 0xff;
+  post(h, 0x0100, vk, 1 | (sc << 16));   // WM_KEYDOWN
+  const ch = { 0x0d: 13, 0x09: 9, 0x08: 8, 0x1b: 27, 0x20: 32 }[vk];
+  if (ch) post(h, 0x0102, ch, 1 | (sc << 16));   // WM_CHAR for the keys that also type something
+  post(h, 0x0101, vk, 1 | (sc << 16) | (1 << 30) | (1 << 31));   // WM_KEYUP
+  return true;
+}
+
+module.exports = { ok, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, restore, click, move, scroll, type, key, vkOf };

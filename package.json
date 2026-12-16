@@ -26,6 +26,7 @@
     "files": [
       "bar-preload.js",
       "browser.js",
+      "bg.js",
       "build/icon.ico",
       "build/icon.png",
       "build/tray.png",
@@ -98,7 +99,9 @@
       "artifactName": "Jobs-Store.${ext}"
     },
     "asarUnpack": [
-      "node_modules/@nut-tree-fork/**"
+      "node_modules/@nut-tree-fork/**",
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
     ],
     "afterPack": "./scripts/after-pack.js",
     "deb": {
@@ -111,6 +114,7 @@
   },
   "dependencies": {
     "@nut-tree-fork/nut-js": "^4.2.6",
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "koffi": "^3.5.0"
   }
 }
