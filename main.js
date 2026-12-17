@@ -294,15 +294,27 @@ ipcMain.handle("jobs:backup-scan", (e) => {
   }
   return { name: roots.map((r) => r.name).join(", "), files, skipped };
 });
-ipcMain.handle("jobs:backup-read", (e, rel) => {
-  if (!fromJobs(e)) return null;
+// a backed-up path (Desktop/report.pdf) back to the real file on this computer, or null
+function bkResolve(rel) {
   const parts = String(rel || "").split("/").filter(Boolean);
   if (!parts.length || parts.some((x) => x === ".." || x.startsWith("."))) return null;
   const roots = bkRoots(); let r = roots.find((x) => x.prefix === "");
   if (!r) { r = roots.find((x) => x.prefix === parts[0]); if (!r) return null; parts.shift(); if (!parts.length) return null; }
   let root, real; try { root = fs.realpathSync(r.path); real = fs.realpathSync(path.resolve(root, ...parts)); } catch { return null; }
   if (!real.startsWith(root + path.sep)) return null;
+  return real;
+}
+ipcMain.handle("jobs:backup-read", (e, rel) => {
+  if (!fromJobs(e)) return null;
+  const real = bkResolve(rel); if (!real) return null;
   try { const st = fs.statSync(real); if (!st.isFile() || st.size > BK_MAX) return null; return fs.readFileSync(real); } catch { return null; }
+});
+// 17 Dec (Justin: open Windows apps from Jobs): the original of a backed-up file, opened in its own program (Word for a .docx),
+// only from this computer's backed-up folders, and never a program or script
+ipcMain.handle("jobs:backup-open-local", async (e, rel) => {
+  if (!fromJobs(e)) return false;
+  const real = bkResolve(rel); if (!real || BK_SKIP.test(real) || /\.(js|jse|vbe|wsf|wsh|hta|msc|reg|cpl|jar|py|sh|command|ps1|psm1)$/i.test(real)) return false;
+  try { return (await shell.openPath(real)) === ""; } catch { return false; }
 });
 // watching: a change in any backed-up folder tells the page (at most once every 30 seconds); the page backs up soon after
 let bkWatchers = [], bkLastPing = 0;
@@ -328,6 +340,10 @@ const fromJobs = (e) => typeof e?.senderFrame?.url === "string" && e.senderFrame
 ipcMain.handle("jobs:computer-start", (e, task, apps) => fromJobs(e) ? computer.start(win, task, apps) : { ok: false, error: "Not allowed" });
 ipcMain.handle("jobs:computer-icons", (e, list) => (fromJobs(e) ? computer.icons(list) : {}));
 ipcMain.handle("jobs:computer-apps", (e) => (fromJobs(e) ? computer.apps() : { open: [], installed: [] }));
+// 17 Dec: the Start menu's "Apps on this computer": open one by name (computer.js keeps the shortcuts; the page only has names)
+ipcMain.handle("jobs:app-launch", (e, name) => (fromJobs(e) ? computer.launch(name) : { ok: false }));
+// and a web page in the customer's own browser (Edge, Chrome): https only
+ipcMain.handle("jobs:open-web", (e, url) => { if (!fromJobs(e)) return false; const u = String(url || ""); if (!/^https:\/\/[^\s]+$/i.test(u) || u.length > 2000) return false; shell.openExternal(u); return true; });
 ipcMain.handle("jobs:computer-shot", (e) => (fromJobs(e) ? computer.shot() : null));
 ipcMain.handle("jobs:computer-act", (e, a, confirmed) => (fromJobs(e) ? computer.act(a, confirmed === true) : { ok: false, error: "Not allowed" }));
 ipcMain.handle("jobs:computer-confirm", (e, q) => (fromJobs(e) ? computer.confirm(win, q) : false));

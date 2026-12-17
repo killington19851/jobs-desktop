@@ -24,6 +24,13 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   readFrom: (id, rel) => ipcRenderer.invoke("jobs:read-from", id, rel),
   saveFile: (name, bytes) => ipcRenderer.invoke("jobs:save-file", name, bytes),
   // 17 Dec: backing up one folder to the customer's Jobs account (main.js lists and reads it; the website uploads)
+  // 17 Dec (Justin: open Windows apps from the Jobs desktop): the computer's own programs, by name, and pages in their own browser
+  programs: {
+    list: () => ipcRenderer.invoke("jobs:computer-apps"),
+    icons: (names) => ipcRenderer.invoke("jobs:computer-icons", names),
+    launch: (name) => ipcRenderer.invoke("jobs:app-launch", name),
+    web: (url) => ipcRenderer.invoke("jobs:open-web", url),
+  },
   backup: {
     folder: () => ipcRenderer.invoke("jobs:backup-folder"),
     pick: () => ipcRenderer.invoke("jobs:backup-pick"),
@@ -36,6 +43,8 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
     known: (keys) => ipcRenderer.invoke("jobs:backup-known", keys),
     remove: (key) => ipcRenderer.invoke("jobs:backup-remove", key),
     onChange: (cb) => { const h = () => cb(); ipcRenderer.on("jobs:backup-changed", h); return () => ipcRenderer.removeListener("jobs:backup-changed", h); },
+    // 17 Dec: open the original of a backed-up file in its own program, on this computer
+    openLocal: (rel) => ipcRenderer.invoke("jobs:backup-open-local", rel),
   },
   // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window.
   // 14 Dec: not offered on Linux yet (untested there, and its screen and input tools differ between X11 and Wayland),
