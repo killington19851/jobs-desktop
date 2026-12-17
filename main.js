@@ -211,62 +211,118 @@ ipcMain.handle("jobs:read-from", (_e, id, rel) => {
   const full = inside(id, rel); if (!full || !OK_EXT.test(full)) return null;
   try { const st = fs.statSync(full); if (!st.isFile() || st.size > MAX_FILE) return null; return { name: path.basename(full), bytes: fs.readFileSync(full) }; } catch { return null; }
 });
-// ---- 17 Dec (Justin: "a backup function so a user's desktop can be backed up to jobs desktop"): one folder the customer
-// picks (their Desktop by default) is backed up to their Jobs account. The website does the uploading (with their sign-in);
-// the app only lists the folder and reads files from it when Jobs's own page asks. Nothing outside that folder; no hidden
-// files, shortcuts or system files; up to 50 MB a file; videos and music only if they tick them.
-const BK_DOC = /\.(pdf|docx?|xlsx?|xlsm|csv|pptx?|odt|ods|odp|rtf|txt|md|pages|numbers|key|png|jpe?g|gif|webp|heic|heif|tiff?|bmp|svg|psd|ai|zip|json|xml|html?)$/i;
-const BK_MEDIA = /\.(mp4|mov|m4v|avi|mkv|webm|mp3|wav|m4a|aac|flac)$/i;
-const BK_SKIP_DIR = /^(node_modules|\$recycle\.bin|system volume information|appdata|library|\.git|__pycache__)$/i;
+// ---- 17 Dec (Justin: "a backup function so a user's desktop can be backed up to jobs desktop"; then "is there a way to backup
+// the entire desktop like microsoft one drive does"; "set it to sync auto so you don't have to remember to do it"): the
+// customer's chosen folders (Desktop, Documents and Pictures, ticked like OneDrive's "Back up folders", plus any others they
+// add) are backed up to their Jobs account, and kept in step: the app watches them and tells Jobs's page a file changed, and
+// the page backs up a couple of minutes later. The website does the uploading (with their sign-in); the app only lists the
+// folders, reads files from them when Jobs's own page asks, and watches them. Nothing outside those folders; no hidden or
+// system files, programs or shortcuts; up to 50 MB a file; videos and music only if they tick them.
+const BK_SKIP = /\.(exe|dll|msi|msix|appx|sys|drv|bat|cmd|com|scr|ps1|vbs|lnk|url|tmp|temp|crdownload|part|partial|download|iso|img|dmg|pkg|app|vhdx?|vmdk|ost|pst|db-wal|db-shm|lock|swp|cache)$/i;
+const BK_MEDIA = /\.(mp4|mov|m4v|avi|mkv|webm|wmv|flv|mp3|wav|m4a|aac|flac|ogg|wma)$/i;
+const BK_SKIP_DIR = /^(node_modules|\$recycle\.bin|system volume information|appdata|library|\.git|__pycache__|\.cache|onedrive|dropbox|google drive|icloud drive)$/i;
 const BK_MAX = 50 * 1024 * 1024;
-function backupRoot() { const b = load().backup; return b && b.path && fs.existsSync(b.path) ? b : null; }
-ipcMain.handle("jobs:backup-folder", (e) => { if (!fromJobs(e)) return null; const b = backupRoot(); return b ? { name: b.name, path: b.path, media: !!b.media } : null; });
+const KNOWN = { desktop: "Desktop", documents: "Documents", pictures: "Pictures" };
+function knownPath(k) { try { return app.getPath(k); } catch { return null; } }
+// the saved choice: { folders: [{ key, path, name }], media }. The first version kept one folder ({ path, name }).
+function bkLoad() {
+  const s = load(), b = s.backup;
+  if (!b) return null;
+  if (!Array.isArray(b.folders) && b.path) return { folders: [{ key: "c-0", path: b.path, name: b.name || path.basename(b.path) }], media: !!b.media };
+  return { folders: Array.isArray(b.folders) ? b.folders : [], media: !!b.media };
+}
+function bkSave(b) { const s = load(); if (!b || !b.folders.length) delete s.backup; else s.backup = { folders: b.folders, media: !!b.media }; save(s); bkWatch(); }
+function bkFolders() { const b = bkLoad(); return b ? b.folders.filter((f) => f.path && fs.existsSync(f.path)) : []; }
+// each folder's name is the top level of the backup (Desktop/…, Documents/…); names are kept unique
+function uniqueName(list, name) { let n = name, i = 2; while (list.some((f) => f.name.toLowerCase() === n.toLowerCase())) n = `${name} (${i++})`; return n; }
+const bkView = () => { const b = bkLoad() || { folders: [], media: false }; return { folders: b.folders.map((f) => ({ key: f.key, name: f.name, path: f.path, here: fs.existsSync(f.path) })), media: !!b.media,
+  known: Object.entries(KNOWN).map(([k, n]) => ({ key: k, name: n, path: knownPath(k), on: b.folders.some((f) => f.key === k) })).filter((x) => x.path), auto: true }; };
+ipcMain.handle("jobs:backup-view", (e) => (fromJobs(e) ? bkView() : null));
+// the first version's single-folder calls still work (older pages)
+ipcMain.handle("jobs:backup-folder", (e) => { if (!fromJobs(e)) return null; const f = bkFolders(); if (!f.length) return null; const b = bkLoad(); return { name: f.map((x) => x.name).join(", "), path: f[0].path, media: !!b.media }; });
+// tick or untick Desktop, Documents and Pictures
+ipcMain.handle("jobs:backup-known", (e, keys) => {
+  if (!fromJobs(e)) return null;
+  const want = new Set((Array.isArray(keys) ? keys : []).filter((k) => KNOWN[k]));
+  const b = bkLoad() || { folders: [], media: false };
+  let folders = b.folders.filter((f) => !KNOWN[f.key] || want.has(f.key));
+  for (const k of want) if (!folders.some((f) => f.key === k)) { const p = knownPath(k); if (p && fs.existsSync(p)) folders.push({ key: k, path: p, name: uniqueName(folders, KNOWN[k]) }); }
+  bkSave({ folders, media: b.media }); return bkView();
+});
+// add another folder
 ipcMain.handle("jobs:backup-pick", async (e) => {
   if (!fromJobs(e)) return null;
-  let start; try { start = app.getPath("desktop"); } catch { start = os.homedir(); }
-  const r = await dialog.showOpenDialog(win, { title: "Choose the folder to back up to Jobs", defaultPath: start, buttonLabel: "Back up this folder", properties: ["openDirectory"] });
+  let start; try { start = app.getPath("documents"); } catch { start = os.homedir(); }
+  const r = await dialog.showOpenDialog(win, { title: "Choose a folder to back up to Jobs", defaultPath: start, buttonLabel: "Back up this folder", properties: ["openDirectory"] });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (p === os.homedir() || p === path.parse(p).root) { await dialog.showMessageBox(win, { type: "info", message: "Choose a smaller folder", detail: "Jobs can't back up your whole home folder or drive. Pick your Desktop, Documents or another folder." }); return null; }
-  const s = load(); s.backup = { path: p, name: path.basename(p), media: !!(s.backup && s.backup.media) }; save(s);
-  return { name: s.backup.name, path: p, media: s.backup.media };
+  if (p === os.homedir() || p === path.parse(p).root) { await dialog.showMessageBox(win, { type: "info", message: "Choose a smaller folder", detail: "Jobs can't back up your whole home folder or drive. Tick Desktop, Documents and Pictures, or pick another folder." }); return null; }
+  const b = bkLoad() || { folders: [], media: false };
+  const real = (x) => { try { return fs.realpathSync(x); } catch { return x; } }, rp = real(p);
+  if (b.folders.some((f) => { const fp = real(f.path); return rp === fp || rp.startsWith(fp + path.sep) || fp.startsWith(rp + path.sep); })) { await dialog.showMessageBox(win, { type: "info", message: "That folder is already backed up", detail: "It's one of your backed-up folders, or inside one, or holds one." }); return null; }
+  b.folders.push({ key: `c-${Date.now().toString(36)}`, path: p, name: uniqueName(b.folders, path.basename(p) || "Folder") });
+  bkSave(b); const v = bkView(); return { ...v, name: v.folders.map((x) => x.name).join(", "), path: p, media: v.media };
 });
-ipcMain.handle("jobs:backup-media", (e, on) => { if (!fromJobs(e)) return false; const s = load(); if (!s.backup) return false; s.backup.media = !!on; save(s); return true; });
-ipcMain.handle("jobs:backup-forget", (e) => { if (!fromJobs(e)) return false; const s = load(); delete s.backup; save(s); return true; });
-// every file to back up, with its size and when it last changed (paths use / between folders)
+ipcMain.handle("jobs:backup-remove", (e, key) => { if (!fromJobs(e)) return null; const b = bkLoad(); if (!b) return bkView(); b.folders = b.folders.filter((f) => f.key !== key); bkSave(b); return bkView(); });
+ipcMain.handle("jobs:backup-media", (e, on) => { if (!fromJobs(e)) return false; const b = bkLoad(); if (!b) return false; b.media = !!on; bkSave(b); return true; });
+ipcMain.handle("jobs:backup-forget", (e) => { if (!fromJobs(e)) return false; bkSave(null); return true; });
+// every file to back up, with its size and when it last changed. Paths start with the folder's name: Desktop/report.pdf.
+// With one folder from the first version, paths stay as they were (no folder name), so nothing is sent again.
+function bkRoots() { const f = bkFolders(); return f.length === 1 && f[0].key === "c-0" ? [{ ...f[0], prefix: "" }] : f.map((x) => ({ ...x, prefix: x.name })); }
 ipcMain.handle("jobs:backup-scan", (e) => {
   if (!fromJobs(e)) return null;
-  const b = backupRoot(); if (!b) return null;
-  const root = fs.realpathSync(b.path), files = [], skipped = { big: 0, media: 0 };
-  const walk = (dir, rel, depth) => {
-    if (depth > 10 || files.length >= 20000) return;
-    let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const d of list) {
-      if (d.name.startsWith(".") || d.name.startsWith("~$") || d.isSymbolicLink()) continue;
-      const full = path.join(dir, d.name), r2 = rel ? `${rel}/${d.name}` : d.name;
-      if (d.isDirectory()) { if (!BK_SKIP_DIR.test(d.name)) walk(full, r2, depth + 1); continue; }
-      if (!d.isFile() || /^(desktop\.ini|thumbs\.db)$/i.test(d.name) || /\.(lnk|url|tmp|crdownload|part)$/i.test(d.name)) continue;
-      const media = BK_MEDIA.test(d.name);
-      if (!BK_DOC.test(d.name) && !media) continue;
-      if (media && !b.media) { skipped.media++; continue; }
-      let st; try { st = fs.statSync(full); } catch { continue; }
-      if (st.size > BK_MAX) { skipped.big++; continue; }
-      files.push({ path: r2, size: st.size, mtime: Math.floor(st.mtimeMs) });
-    }
-  };
-  walk(root, "", 0);
-  return { name: b.name, files, skipped };
+  const roots = bkRoots(); if (!roots.length) return null;
+  const b = bkLoad(), files = [], skipped = { big: 0, media: 0 };
+  for (const r of roots) {
+    let root; try { root = fs.realpathSync(r.path); } catch { continue; }
+    const walk = (dir, rel, depth) => {
+      if (depth > 12 || files.length >= 50000) return;
+      let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const d of list) {
+        if (d.name.startsWith(".") || d.name.startsWith("~$") || d.isSymbolicLink()) continue;
+        const full = path.join(dir, d.name), r2 = rel ? `${rel}/${d.name}` : d.name;
+        if (d.isDirectory()) { if (!BK_SKIP_DIR.test(d.name)) walk(full, r2, depth + 1); continue; }
+        if (!d.isFile() || /^(desktop\.ini|thumbs\.db|\.ds_store)$/i.test(d.name) || BK_SKIP.test(d.name)) continue;
+        const media = BK_MEDIA.test(d.name);
+        if (media && !b.media) { skipped.media++; continue; }
+        let st; try { st = fs.statSync(full); } catch { continue; }
+        if (st.size > BK_MAX) { skipped.big++; continue; }
+        files.push({ path: r2, size: st.size, mtime: Math.floor(st.mtimeMs) });
+      }
+    };
+    walk(root, r.prefix, 0);
+  }
+  return { name: roots.map((r) => r.name).join(", "), files, skipped };
 });
 ipcMain.handle("jobs:backup-read", (e, rel) => {
   if (!fromJobs(e)) return null;
-  const b = backupRoot(); if (!b) return null;
   const parts = String(rel || "").split("/").filter(Boolean);
   if (!parts.length || parts.some((x) => x === ".." || x.startsWith("."))) return null;
-  const root = fs.realpathSync(b.path); let real;
-  try { real = fs.realpathSync(path.resolve(root, ...parts)); } catch { return null; }
+  const roots = bkRoots(); let r = roots.find((x) => x.prefix === "");
+  if (!r) { r = roots.find((x) => x.prefix === parts[0]); if (!r) return null; parts.shift(); if (!parts.length) return null; }
+  let root, real; try { root = fs.realpathSync(r.path); real = fs.realpathSync(path.resolve(root, ...parts)); } catch { return null; }
   if (!real.startsWith(root + path.sep)) return null;
   try { const st = fs.statSync(real); if (!st.isFile() || st.size > BK_MAX) return null; return fs.readFileSync(real); } catch { return null; }
 });
+// watching: a change in any backed-up folder tells the page (at most once every 30 seconds); the page backs up soon after
+let bkWatchers = [], bkLastPing = 0;
+function bkWatch() {
+  for (const w of bkWatchers) { try { w.close(); } catch { /* gone */ } }
+  bkWatchers = [];
+  for (const f of bkFolders()) {
+    try {
+      const w = fs.watch(f.path, { recursive: true }, (ev, name) => {
+        const n = String(name || "");
+        if (!n || /(^|[\\/])(\.|~\$)/.test(n) || BK_SKIP.test(n) || /(^|[\\/])(node_modules|\.git)([\\/]|$)/i.test(n)) return;
+        const now = Date.now(); if (now - bkLastPing < 30000) return; bkLastPing = now;
+        try { if (win && !win.isDestroyed()) win.webContents.send("jobs:backup-changed"); } catch { /* closed */ }
+      });
+      w.on("error", () => {});
+      bkWatchers.push(w);
+    } catch { /* this computer can't watch the folder; the hourly check still runs */ }
+  }
+}
+app.whenReady().then(() => setTimeout(bkWatch, 5000));
 // ---- Jobs using the computer (5 Dec; off unless switched on for the account; see computer.js for the rules) ----
 const fromJobs = (e) => typeof e?.senderFrame?.url === "string" && e.senderFrame.url.startsWith(SITE + "/");
 ipcMain.handle("jobs:computer-start", (e, task, apps) => fromJobs(e) ? computer.start(win, task, apps) : { ok: false, error: "Not allowed" });

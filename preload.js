@@ -31,6 +31,11 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
     forget: () => ipcRenderer.invoke("jobs:backup-forget"),
     scan: () => ipcRenderer.invoke("jobs:backup-scan"),
     read: (rel) => ipcRenderer.invoke("jobs:backup-read", rel),
+    // 17 Dec: several folders (Desktop, Documents, Pictures and others), kept in step as files change
+    view: () => ipcRenderer.invoke("jobs:backup-view"),
+    known: (keys) => ipcRenderer.invoke("jobs:backup-known", keys),
+    remove: (key) => ipcRenderer.invoke("jobs:backup-remove", key),
+    onChange: (cb) => { const h = () => cb(); ipcRenderer.on("jobs:backup-changed", h); return () => ipcRenderer.removeListener("jobs:backup-changed", h); },
   },
   // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window.
   // 14 Dec: not offered on Linux yet (untested there, and its screen and input tools differ between X11 and Wayland),
