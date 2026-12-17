@@ -211,6 +211,62 @@ ipcMain.handle("jobs:read-from", (_e, id, rel) => {
   const full = inside(id, rel); if (!full || !OK_EXT.test(full)) return null;
   try { const st = fs.statSync(full); if (!st.isFile() || st.size > MAX_FILE) return null; return { name: path.basename(full), bytes: fs.readFileSync(full) }; } catch { return null; }
 });
+// ---- 17 Dec (Justin: "a backup function so a user's desktop can be backed up to jobs desktop"): one folder the customer
+// picks (their Desktop by default) is backed up to their Jobs account. The website does the uploading (with their sign-in);
+// the app only lists the folder and reads files from it when Jobs's own page asks. Nothing outside that folder; no hidden
+// files, shortcuts or system files; up to 50 MB a file; videos and music only if they tick them.
+const BK_DOC = /\.(pdf|docx?|xlsx?|xlsm|csv|pptx?|odt|ods|odp|rtf|txt|md|pages|numbers|key|png|jpe?g|gif|webp|heic|heif|tiff?|bmp|svg|psd|ai|zip|json|xml|html?)$/i;
+const BK_MEDIA = /\.(mp4|mov|m4v|avi|mkv|webm|mp3|wav|m4a|aac|flac)$/i;
+const BK_SKIP_DIR = /^(node_modules|\$recycle\.bin|system volume information|appdata|library|\.git|__pycache__)$/i;
+const BK_MAX = 50 * 1024 * 1024;
+function backupRoot() { const b = load().backup; return b && b.path && fs.existsSync(b.path) ? b : null; }
+ipcMain.handle("jobs:backup-folder", (e) => { if (!fromJobs(e)) return null; const b = backupRoot(); return b ? { name: b.name, path: b.path, media: !!b.media } : null; });
+ipcMain.handle("jobs:backup-pick", async (e) => {
+  if (!fromJobs(e)) return null;
+  let start; try { start = app.getPath("desktop"); } catch { start = os.homedir(); }
+  const r = await dialog.showOpenDialog(win, { title: "Choose the folder to back up to Jobs", defaultPath: start, buttonLabel: "Back up this folder", properties: ["openDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = r.filePaths[0];
+  if (p === os.homedir() || p === path.parse(p).root) { await dialog.showMessageBox(win, { type: "info", message: "Choose a smaller folder", detail: "Jobs can't back up your whole home folder or drive. Pick your Desktop, Documents or another folder." }); return null; }
+  const s = load(); s.backup = { path: p, name: path.basename(p), media: !!(s.backup && s.backup.media) }; save(s);
+  return { name: s.backup.name, path: p, media: s.backup.media };
+});
+ipcMain.handle("jobs:backup-media", (e, on) => { if (!fromJobs(e)) return false; const s = load(); if (!s.backup) return false; s.backup.media = !!on; save(s); return true; });
+ipcMain.handle("jobs:backup-forget", (e) => { if (!fromJobs(e)) return false; const s = load(); delete s.backup; save(s); return true; });
+// every file to back up, with its size and when it last changed (paths use / between folders)
+ipcMain.handle("jobs:backup-scan", (e) => {
+  if (!fromJobs(e)) return null;
+  const b = backupRoot(); if (!b) return null;
+  const root = fs.realpathSync(b.path), files = [], skipped = { big: 0, media: 0 };
+  const walk = (dir, rel, depth) => {
+    if (depth > 10 || files.length >= 20000) return;
+    let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const d of list) {
+      if (d.name.startsWith(".") || d.name.startsWith("~$") || d.isSymbolicLink()) continue;
+      const full = path.join(dir, d.name), r2 = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) { if (!BK_SKIP_DIR.test(d.name)) walk(full, r2, depth + 1); continue; }
+      if (!d.isFile() || /^(desktop\.ini|thumbs\.db)$/i.test(d.name) || /\.(lnk|url|tmp|crdownload|part)$/i.test(d.name)) continue;
+      const media = BK_MEDIA.test(d.name);
+      if (!BK_DOC.test(d.name) && !media) continue;
+      if (media && !b.media) { skipped.media++; continue; }
+      let st; try { st = fs.statSync(full); } catch { continue; }
+      if (st.size > BK_MAX) { skipped.big++; continue; }
+      files.push({ path: r2, size: st.size, mtime: Math.floor(st.mtimeMs) });
+    }
+  };
+  walk(root, "", 0);
+  return { name: b.name, files, skipped };
+});
+ipcMain.handle("jobs:backup-read", (e, rel) => {
+  if (!fromJobs(e)) return null;
+  const b = backupRoot(); if (!b) return null;
+  const parts = String(rel || "").split("/").filter(Boolean);
+  if (!parts.length || parts.some((x) => x === ".." || x.startsWith("."))) return null;
+  const root = fs.realpathSync(b.path); let real;
+  try { real = fs.realpathSync(path.resolve(root, ...parts)); } catch { return null; }
+  if (!real.startsWith(root + path.sep)) return null;
+  try { const st = fs.statSync(real); if (!st.isFile() || st.size > BK_MAX) return null; return fs.readFileSync(real); } catch { return null; }
+});
 // ---- Jobs using the computer (5 Dec; off unless switched on for the account; see computer.js for the rules) ----
 const fromJobs = (e) => typeof e?.senderFrame?.url === "string" && e.senderFrame.url.startsWith(SITE + "/");
 ipcMain.handle("jobs:computer-start", (e, task, apps) => fromJobs(e) ? computer.start(win, task, apps) : { ok: false, error: "Not allowed" });

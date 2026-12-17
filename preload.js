@@ -23,6 +23,15 @@ contextBridge.exposeInMainWorld("jobsDesktop", {
   listFolder: (id, rel) => ipcRenderer.invoke("jobs:list-folder", id, rel),
   readFrom: (id, rel) => ipcRenderer.invoke("jobs:read-from", id, rel),
   saveFile: (name, bytes) => ipcRenderer.invoke("jobs:save-file", name, bytes),
+  // 17 Dec: backing up one folder to the customer's Jobs account (main.js lists and reads it; the website uploads)
+  backup: {
+    folder: () => ipcRenderer.invoke("jobs:backup-folder"),
+    pick: () => ipcRenderer.invoke("jobs:backup-pick"),
+    media: (on) => ipcRenderer.invoke("jobs:backup-media", on),
+    forget: () => ipcRenderer.invoke("jobs:backup-forget"),
+    scan: () => ipcRenderer.invoke("jobs:backup-scan"),
+    read: (rel) => ipcRenderer.invoke("jobs:backup-read", rel),
+  },
   // Jobs using the computer: every step is checked by the app itself (computer.js), and the customer agrees in its own window.
   // 14 Dec: not offered on Linux yet (untested there, and its screen and input tools differ between X11 and Wayland),
   // so the website hides "Use my computer" in the Linux app.
