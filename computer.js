@@ -363,4 +363,17 @@ async function confirm(win, question) {
   return r.response === 0;
 }
 
-module.exports = { start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
+// 17 Dec (Justin: "option 1": open the computer's own programs from the Jobs desktop's Start menu). The customer clicks the
+// name; this opens that program the way Windows's Start menu would (its shortcut, or a Store app by its ID). Only names from
+// the list above (so nothing on the NEVER list), and nothing else is run.
+async function launch(name) {
+  const k = String(name || "").toLowerCase().slice(0, 60);
+  if (!shortcuts.has(k)) await apps();
+  const sc = shortcuts.get(k); if (!sc) return { ok: false, error: "That app can't be found on this computer." };
+  try {
+    if (sc.p) { const err = await shell.openPath(sc.p); return err ? { ok: false, error: "That app didn't open." } : { ok: true }; }
+    if (sc.id && process.platform === "win32" && /^[\w.!{}\-~ ]{3,200}$/.test(sc.id)) { require("child_process").spawn("explorer.exe", [`shell:AppsFolder\\${sc.id}`], { detached: true, stdio: "ignore", windowsHide: true }).unref(); return { ok: true }; }
+  } catch { /* below */ }
+  return { ok: false, error: "That app didn't open." };
+}
+module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
