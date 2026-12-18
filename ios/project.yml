@@ -1,0 +1,62 @@
+# Jobs for iPhone and iPad (18 Dec 2026). XcodeGen turns this file into Jobs.xcodeproj on GitHub's Mac machines
+# (.github/workflows/ios.yml), so nobody needs a Mac. Three parts:
+#   Jobs        the app: Jobs (xelyon.co.uk/jobs) with Apple notifications and links that open in Safari
+#   Share       "Jobs" in the Share menu: send a photo, file, link or text to Jobs
+#   Widget      a Home Screen widget: how many things are waiting for your yes, and the newest ones
+# To send it to Apple: an Apple Developer account, then the team id in DEVELOPMENT_TEAM below (see ios/README.md).
+name: Jobs
+options:
+  bundleIdPrefix: uk.co.xelyon
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Jobs:
+    type: application
+    platform: iOS
+    sources:
+      - path: Jobs
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.xelyon.jobs
+        PRODUCT_NAME: Jobs
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: Jobs/Jobs.entitlements
+        INFOPLIST_FILE: Jobs/Info.plist
+    dependencies:
+      - target: Share
+      - target: Widget
+    scheme: {}
+  Share:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.xelyon.jobs.share
+        PRODUCT_NAME: Share
+        CODE_SIGN_ENTITLEMENTS: Share/Share.entitlements
+        INFOPLIST_FILE: Share/Info.plist
+  Widget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.xelyon.jobs.widget
+        PRODUCT_NAME: Widget
+        CODE_SIGN_ENTITLEMENTS: Widget/Widget.entitlements
+        INFOPLIST_FILE: Widget/Info.plist

@@ -1,0 +1,29 @@
+# Builds Jobs for iPhone and iPad (ios/) on GitHub's Mac machines, so no Mac is needed (18 Dec 2026).
+# Every push that changes ios/: makes the Xcode project from ios/project.yml (XcodeGen) and builds the app, the Share menu
+# and the widget for the iPhone simulator, without signing, to prove it all compiles.
+# Once there's an Apple Developer account, the "upload" part (see ios/README.md) signs it and sends it to TestFlight.
+name: Build Jobs for iPhone
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Make the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build for the iPhone simulator (no signing)
+        working-directory: ios
+        run: |
+          xcodebuild -project Jobs.xcodeproj -scheme Jobs -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build | tail -n 60
+          test ${PIPESTATUS[0]} -eq 0
