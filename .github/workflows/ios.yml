@@ -1,0 +1,49 @@
+# Builds Jobs for iPhone and iPad (ios/) on GitHub's Mac machines, so no Mac is needed (18 Dec 2026).
+# Every push that changes ios/: makes the Xcode project from ios/project.yml (XcodeGen) and builds the app, the Share menu
+# and the widget for the iPhone simulator, without signing, to prove it all compiles.
+# Once there's an Apple Developer account, the "upload" part (see ios/README.md) signs it and sends it to TestFlight.
+name: Build Jobs for iPhone
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Make the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build for the iPhone simulator (no signing)
+        working-directory: ios
+        run: |
+          xcodebuild -project Jobs.xcodeproj -scheme Jobs -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build | tail -n 60
+          test ${PIPESTATUS[0]} -eq 0
+      - name: Open it in an iPhone simulator and take pictures
+        timeout-minutes: 12
+        working-directory: ios
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*Release-iphonesimulator/Jobs.app' -maxdepth 6 | head -1)
+          DEV=$(xcrun simctl list devices available | grep -m1 'iPhone 16 Pro Max' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$DEV" && xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" "$APP"
+          xcrun simctl launch "$DEV" uk.co.xelyon.jobs
+          sleep 25
+          mkdir -p shots && xcrun simctl io "$DEV" screenshot shots/1-open.png
+          xcrun simctl openurl "$DEV" "jobs://open?path=/cloud"
+          sleep 12 && xcrun simctl io "$DEV" screenshot shots/2-link.png
+          xcrun simctl spawn "$DEV" launchctl list | grep -q uk.co.xelyon.jobs && echo "Jobs is still running"
+          for f in shots/*.png; do sips -s format jpeg -s formatOptions 55 -Z 640 "$f" --out "small.jpg" >/dev/null; base64 -i small.jpg | tr -d '\n' | fold -w 3000 | sed "s/^/PIC $(basename $f .png) /"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-pictures
+          path: ios/shots
