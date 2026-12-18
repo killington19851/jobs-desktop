@@ -27,3 +27,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             build | tail -n 60
           test ${PIPESTATUS[0]} -eq 0
+      - name: Open it in an iPhone simulator and take pictures
+        working-directory: ios
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*Release-iphonesimulator/Jobs.app' -maxdepth 6 | head -1)
+          DEV=$(xcrun simctl list devices available | grep -m1 'iPhone 16 Pro Max' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$DEV" && xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" "$APP"
+          xcrun simctl launch "$DEV" uk.co.xelyon.jobs
+          sleep 25
+          mkdir -p shots && xcrun simctl io "$DEV" screenshot shots/1-open.png
+          xcrun simctl openurl "$DEV" "jobs://open?path=/cloud"
+          sleep 12 && xcrun simctl io "$DEV" screenshot shots/2-link.png
+          xcrun simctl spawn "$DEV" launchctl list | grep -q uk.co.xelyon.jobs && echo "Jobs is still running"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-pictures
+          path: ios/shots
