@@ -12,6 +12,7 @@ on:
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -28,6 +29,7 @@ jobs:
             build | tail -n 60
           test ${PIPESTATUS[0]} -eq 0
       - name: Open it in an iPhone simulator and take pictures
+        timeout-minutes: 12
         working-directory: ios
         run: |
           APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*Release-iphonesimulator/Jobs.app' -maxdepth 6 | head -1)
