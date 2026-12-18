@@ -42,7 +42,7 @@ jobs:
           xcrun simctl openurl "$DEV" "jobs://open?path=/cloud"
           sleep 12 && xcrun simctl io "$DEV" screenshot shots/2-link.png
           xcrun simctl spawn "$DEV" launchctl list | grep -q uk.co.xelyon.jobs && echo "Jobs is still running"
-          for f in shots/*.png; do sips -Z 700 "$f" --out "small-$(basename $f)" >/dev/null; echo "PIC $(basename $f) $(base64 -i small-$(basename $f) | tr -d '\n')"; done
+          for f in shots/*.png; do sips -s format jpeg -s formatOptions 55 -Z 640 "$f" --out "small.jpg" >/dev/null; base64 -i small.jpg | tr -d '\n' | fold -w 3000 | sed "s/^/PIC $(basename $f .png) /"; done
       - uses: actions/upload-artifact@v4
         with:
           name: iphone-pictures
