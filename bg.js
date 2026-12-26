@@ -32,6 +32,25 @@ function load() {
   D = { DwmGetWindowAttribute: d.func("int32 __stdcall DwmGetWindowAttribute(intptr hWnd, uint32 attr, _Out_ XE_RECT *r, uint32 size)") };
   return U;
 }
+// 26 Dec: which program a window belongs to. Titles aren't enough: File Explorer's title is the folder's name.
+let P = null;
+function program(hwnd) {
+  try {
+    const U = load();
+    if (!P) {
+      const u = k.load("user32.dll"), kk = k.load("kernel32.dll");
+      P = { GetForegroundWindow: u.func("intptr __stdcall GetForegroundWindow()"), GetClassNameW: u.func("int __stdcall GetClassNameW(intptr hWnd, _Out_ uint16 *buf, int max)"),
+        OpenProcess: kk.func("intptr __stdcall OpenProcess(uint32 access, bool inherit, uint32 pid)"), CloseHandle: kk.func("bool __stdcall CloseHandle(intptr h)"),
+        QueryFullProcessImageNameW: kk.func("bool __stdcall QueryFullProcessImageNameW(intptr h, uint32 flags, _Out_ uint16 *buf, _Inout_ uint32 *size)") };
+    }
+    const h = hwnd || P.GetForegroundWindow(); if (!h) return null;
+    const cb = new Uint16Array(256), cn = P.GetClassNameW(h, cb, 256), cls = String.fromCharCode(...cb.slice(0, Math.max(0, cn)));
+    const pid = [0]; U.GetWindowThreadProcessId(h, pid);
+    let exe = ""; const ph = P.OpenProcess(0x1000, false, pid[0]);   // PROCESS_QUERY_LIMITED_INFORMATION
+    if (ph) { try { const b = new Uint16Array(1024), n = [1024]; if (P.QueryFullProcessImageNameW(ph, 0, b, n)) exe = String.fromCharCode(...b.slice(0, n[0])).split("\\").pop().toLowerCase(); } finally { P.CloseHandle(ph); } }
+    return { exe, cls, title: title(h) };
+  } catch { return null; }
+}
 const ok = () => { try { load(); return true; } catch { return false; } };
 // "window:123456:0" (desktopCapturer's id on Windows) → a window handle koffi can pass
 const hwndOf = (sourceId) => { const m = /^window:(\d+):/.exec(String(sourceId || "")); if (!m) return null; load(); return k.as(BigInt(m[1]) === 0n ? null : Number(m[1]), "intptr") ?? null; };
@@ -108,4 +127,4 @@ function key(top, name, fallback) {
   return true;
 }
 
-module.exports = { ok, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, restore, click, move, scroll, type, key, vkOf };
+module.exports = { ok, program, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, restore, click, move, scroll, type, key, vkOf };
