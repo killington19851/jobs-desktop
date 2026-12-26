@@ -4,6 +4,9 @@
 #   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Setup.exe
 #   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Mac.dmg
 #   https://github.com/killington19851/jobs-desktop/releases/latest/download/Jobs-Linux.AppImage (and Jobs-Linux.deb, 14 Dec)
+# 26 Dec 2026: Windows goes out as soon as it's built, and Mac and Linux are added when theirs are done (GitHub's Mac machines
+# can take half an hour to be free, and Windows used to wait for them). Until then the new release carries the Mac and Linux
+# files from the last one, so the website's download buttons always work.
 # No secrets needed: GitHub's own token publishes the release. The installers aren't code-signed yet,
 # so Windows and Mac show a warning the first time they're opened. Windows copies update themselves from these releases.
 name: Build and publish Jobs
@@ -12,21 +15,12 @@ on:
     branches: [main]
     paths-ignore: ['ios/**', '.github/workflows/ios.yml']   # the iPhone app builds on its own (ios.yml)
   workflow_dispatch:
+env:
+  TAG: v0.1.${{ github.run_number }}
+  GH_TOKEN: ${{ github.token }}
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            script: dist:win
-            file: Jobs-Setup.exe
-          - os: macos-latest
-            script: dist:mac
-            file: Jobs-Mac.dmg
-          - os: ubuntu-latest
-            script: dist:linux
-            file: Jobs-Linux.AppImage
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,40 +28,108 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
-      - run: npm run ${{ matrix.script }}
+      - run: npm run dist:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      # Microsoft Store package (Windows only): unsigned here, the Store signs it. Identity in package.json "appx".
-      - if: matrix.os == 'windows-latest'
-        run: npm run dist:store
+      # Microsoft Store package: unsigned here, the Store signs it. Identity in package.json "appx".
+      - run: npm run dist:store
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.file }}
+          name: windows
           path: |
-            dist/${{ matrix.file }}
-            dist/latest*.yml
-            dist/*.blockmap
+            dist/Jobs-Setup.exe
+            dist/Jobs-Setup.exe.blockmap
+            dist/latest.yml
             dist/Jobs-Store.appx
-            dist/Jobs-Linux.deb
           if-no-files-found: error
-  publish:
-    needs: build
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+      - run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            dist/Jobs-Mac.dmg
+            dist/Jobs-Mac.dmg.blockmap
+            dist/latest-mac.yml
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+      - run: npm run dist:linux
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/Jobs-Linux.AppImage
+            dist/Jobs-Linux.deb
+            dist/latest-linux.yml
+          if-no-files-found: error
+  release:
+    needs: windows
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: windows
           path: out
-          merge-multiple: true
       - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
+          # run again after a failure: the release is already there, so only refresh the Windows files
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -q false; then
+            gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber; exit 0
+          fi
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true   # a half-made draft
+          # the last release's Mac and Linux files, so their download buttons work until the new ones arrive
+          gh release download --repo "$GITHUB_REPOSITORY" --dir out -p 'Jobs-Mac.*' -p 'Jobs-Linux.*' -p latest-mac.yml -p latest-linux.yml
           ls -la out
-          # latest.yml and the .blockmap let the Windows app find and download updates by itself
-          gh release create "v0.1.${{ github.run_number }}" out/Jobs-Setup.exe out/Jobs-Mac.dmg out/Jobs-Linux.AppImage out/Jobs-Linux.deb out/latest*.yml out/*.blockmap out/Jobs-Store.appx \
-            --repo "${{ github.repository }}" --title "Jobs 0.1.${{ github.run_number }}" --latest \
+          # latest.yml and the .blockmap let the Windows app find and download updates by itself. Made as a draft first, so
+          # nobody sees the release before every file is in it.
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Jobs 0.1.${{ github.run_number }}" \
             --notes "Jobs by Xelyon for Windows, Mac and Linux. Download it from your Your jobs page on the Xelyon website."
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+  add-mac:
+    needs: [release, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+          path: out
+      - name: Put the new Mac files in the release
+        run: ls -la out && gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+  add-linux:
+    needs: [release, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: out
+      - name: Put the new Linux files in the release
+        run: ls -la out && gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
