@@ -41,14 +41,17 @@ function program(hwnd) {
       const u = k.load("user32.dll"), kk = k.load("kernel32.dll");
       P = { GetForegroundWindow: u.func("intptr __stdcall GetForegroundWindow()"), GetClassNameW: u.func("int __stdcall GetClassNameW(intptr hWnd, _Out_ uint16 *buf, int max)"),
         OpenProcess: kk.func("intptr __stdcall OpenProcess(uint32 access, bool inherit, uint32 pid)"), CloseHandle: kk.func("bool __stdcall CloseHandle(intptr h)"),
+        GetAncestor: u.func("intptr __stdcall GetAncestor(intptr hWnd, uint32 flags)"),
         QueryFullProcessImageNameW: kk.func("bool __stdcall QueryFullProcessImageNameW(intptr h, uint32 flags, _Out_ uint16 *buf, _Inout_ uint32 *size)") };
     }
     const h = hwnd || P.GetForegroundWindow(); if (!h) return null;
     const cb = new Uint16Array(256), cn = P.GetClassNameW(h, cb, 256), cls = String.fromCharCode(...cb.slice(0, Math.max(0, cn)));
     const pid = [0]; U.GetWindowThreadProcessId(h, pid);
-    let exe = ""; const ph = P.OpenProcess(0x1000, false, pid[0]);   // PROCESS_QUERY_LIMITED_INFORMATION
-    if (ph) { try { const b = new Uint16Array(1024), n = [1024]; if (P.QueryFullProcessImageNameW(ph, 0, b, n)) exe = String.fromCharCode(...b.slice(0, n[0])).split("\\").pop().toLowerCase(); } finally { P.CloseHandle(ph); } }
-    return { exe, cls, title: title(h) };
+    let exe = "", full = ""; const ph = P.OpenProcess(0x1000, false, pid[0]);   // PROCESS_QUERY_LIMITED_INFORMATION
+    if (ph) { try { const b = new Uint16Array(1024), n = [1024]; if (P.QueryFullProcessImageNameW(ph, 0, b, n)) { full = String.fromCharCode(...b.slice(0, n[0])); exe = full.split("\\").pop().toLowerCase(); } } finally { P.CloseHandle(ph); } }
+    // a box an app puts up (Open, Save As, a question) belongs to its main window: 3 = GA_ROOTOWNER
+    const top = P.GetAncestor(h, 3), owner = top && Number(top) !== Number(h) ? title(top) : "";
+    return { exe, full, cls, title: title(h), owner };
   } catch { return null; }
 }
 const ok = () => { try { load(); return true; } catch { return false; } };
