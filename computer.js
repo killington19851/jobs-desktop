@@ -37,8 +37,17 @@ const exeCache = new Map();
 function exeOf(name) {
   const key = name.toLowerCase(); if (exeCache.has(key)) return exeCache.get(key);
   let full = "";
-  try { const sc = shortcuts.get(key); if (process.platform === "win32" && sc?.p && /\.lnk$/i.test(sc.p)) { const l = shell.readShortcutLink(sc.p); if (l.target && /\.exe$/i.test(l.target) && !String(l.args || "").trim() && !HOSTS.test(path.win32.basename(l.target))) full = l.target; } } catch { /* title only */ }
-  exeCache.set(key, full); return full;
+  try { const sc = shortcuts.get(key); if (process.platform === "win32" && sc?.p && /\.lnk$/i.test(sc.p)) { const l = shell.readShortcutLink(sc.p); if (l.target && /\.exe$/i.test(l.target) && !String(l.args || "").replace(/--profile-directory=("[^"]*"|\S+)/g, "").trim() && !HOSTS.test(path.win32.basename(l.target))) full = l.target; } } catch { /* title only */ }
+  if (full) exeCache.set(key, full);
+  return full || learned.get(key) || "";
+}
+// the program behind an allowed app's own window, for apps whose shortcut doesn't say. Only from a title that ends with the
+// app's name ("order.pdf - Microsoft Edge"): browsers put their own name last, so a web page can't pass itself off as one.
+const learned = new Map();
+const endsWith = (title, app) => clean(title).toLowerCase().endsWith(app.toLowerCase());
+function learn(prog) {
+  if (!prog?.full || HOSTS.test(prog.exe) || NEVER.test(clean(prog.title))) return;
+  for (const a of run?.apps || []) if (endsWith(prog.title, a) || (prog.owner && endsWith(prog.owner, a))) learned.set(a.toLowerCase(), prog.full);
 }
 let asking = false;
 
@@ -232,7 +241,9 @@ async function openIt(i) {
     return err ? { ok: false, error: "That folder didn't open." } : { ok: true, text: "Opened the folder." };
   }
   if (!DOC.test(full)) return { ok: false, error: "Jobs only opens documents and pictures this way." };
-  const exe = exeOf(app); if (!exe) return { ok: false, error: `Open the file from inside ${app} instead (File, Open).` };
+  let exe = exeOf(app);
+  if (!exe && process.platform === "win32" && await frontApp([app])) { await new Promise((r) => setTimeout(r, 800)); learn(bg.program()); exe = exeOf(app); }
+  if (!exe) return { ok: false, error: `Open the file from inside ${app} instead (File, Open).` };
   try { require("child_process").spawn(exe, [full], { detached: true, stdio: "ignore" }).on("error", () => {}).unref(); } catch { return { ok: false, error: "That file didn't open." }; }
   await new Promise((r) => setTimeout(r, 3000));
   return { ok: true, text: `Opened it in ${app}.` };
@@ -244,6 +255,8 @@ function allowedTitle(raw, prog) {
   if (prog && prog.exe) {
     if (inExplorer && run.apps.some((a) => EXPLORER.test(a))) return { ok: true };
     if (run.apps.some((a) => path.win32.basename(exeOf(a) || "").toLowerCase() === prog.exe)) return { ok: true };
+    // 26 Dec: a box that belongs to an allowed app's window (Calc's "Delete Contents", Edge's "Open")
+    if (prog.owner && !HOSTS.test(prog.exe) && !NEVER.test(clean(prog.owner)) && run.apps.some((a) => endsWith(prog.owner, a))) return { ok: true };
     // a window with no title is only fine when it's Windows' own taskbar, Start menu or desktop
     if (!title && !SHELL_CLASS.test(prog.cls)) return { ok: false, why: `The window in front has no name (${prog.exe}), so Jobs can't tell it's one of the apps you let it use (${run.apps.join(", ")}).` };
   }
@@ -329,11 +342,11 @@ async function act(a, confirmed) {
     const opener = name === "key" && /^(super|win|windows|meta|cmd\+space|super\+s)$/i.test(String(i.text || "").trim());
     if (name === "open_app") return await openIt(i);   // it checks the app and the path itself; the window in front doesn't matter
     // everything else changes something: check the window in front first
-    const prog = process.platform === "win32" ? bg.program() : null, title = prog ? clean(prog.title) : await activeTitle(), okWin = opener ? { ok: true } : allowedTitle(title, prog);
+    const prog = process.platform === "win32" ? bg.program() : null, title = prog ? clean(prog.title) : await activeTitle(); learn(prog); const okWin = opener ? { ok: true } : allowedTitle(title, prog);
     if (!okWin.ok) {
       if (okWin.hard) { end(okWin.why); return { ok: false, error: okWin.why, stopped: true }; }
       if (++run.refused > 4) { end("Jobs kept trying to use other windows, so it stopped."); return { ok: false, error: okWin.why, stopped: true }; }
-      return { ok: false, error: `${okWin.why} Open one of those apps first (open_app does that).` };
+      return { ok: false, error: `${okWin.why} Open one of those apps first.` };
     }
     if (name === "key" && FINAL_KEYS.test(String(i.text || "")) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) {
       return { ok: false, needConfirm: `Press Enter in "${title.slice(0, 60)}"? That may send something.` };
@@ -361,8 +374,14 @@ async function act(a, confirmed) {
     if (name === "type") {
       const t = String(i.text ?? "");
       if (t.length > 4000) return { ok: false, error: "That's too much to type at once. Type it in parts." };
+      if (/[\r\n]/.test(t) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) return { ok: false, needConfirm: `Type a new line (Enter) in "${title.slice(0, 60)}"? That may send something.` };
       keyboard.config.autoDelayMs = 4;
-      await withSelf(() => keyboard.type(t));
+      // 26 Dec: a table typed into a spreadsheet all went on row 1. Tab and Enter have to be pressed as keys, not typed as letters
+      const { Key } = loadNut();
+      await withSelf(async () => { for (const part of t.replace(/\r\n?/g, "\n").split(/([\t\n])/)) {
+        if (part === "\t" || part === "\n") { const k = part === "\t" ? Key.Tab : Key.Enter; await keyboard.pressKey(k); await keyboard.releaseKey(k); await new Promise((r) => setTimeout(r, 25)); }
+        else if (part) await keyboard.type(part);
+      } });
       return { ok: true, text: "OK" };
     }
     if (name === "key") {
@@ -438,4 +457,4 @@ async function launch(name) {
   } catch { /* below */ }
   return { ok: false, error: "That app didn't open." };
 }
-module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, safePath, setShortcuts: (m) => { shortcuts = m; exeCache.clear(); }, allowedTitle: (t, apps, prog) => { const keep = run; run = { apps }; try { return allowedTitle(t, prog); } finally { run = keep; } }, NEVER } };
+module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, safePath, learn: (p, apps) => { const keep = run; run = { apps }; try { learn(p); } finally { run = keep; } }, setShortcuts: (m) => { shortcuts = m; exeCache.clear(); }, allowedTitle: (t, apps, prog) => { const keep = run; run = { apps }; try { return allowedTitle(t, prog); } finally { run = keep; } }, NEVER } };

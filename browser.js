@@ -14,6 +14,7 @@
 // ("pop out"). Moving between the two keeps the page as it is.
 const { BaseWindow, WebContentsView, screen: eScreen, shell } = require("electron");
 
+let hidden = true;   // the page was out of sight at the last placing
 let dockSeen = false, settle = 0;   // settle: when a resize has finished laying the page out again   // the Jobs page knows how to hold it (website from 13 Dec); until it says so, it's a window of its own
 let lastUrl = "";   // the last real page, so "Show it" on a fresh browser opens it again instead of a blank one
 let view = null, main = null, floating = null, mode = "dock", rect = null, closedByUser = false, onClosed = null, onMode = null;
@@ -47,7 +48,7 @@ function ensure(m) {
   wc.on("did-navigate", seen); wc.on("did-navigate-in-page", seen);
   wc.on("dom-ready", () => void eyes()); wc.on("did-finish-load", () => void eyes());
   wc.on("page-title-updated", (_e, t) => { try { floating?.setTitle(`Jobs' browser: ${t}`.slice(0, 120)); } catch { /* closing */ } });
-  place();
+  hidden = true; place();
   return view;
 }
 // put the view where it belongs: in its own window, over the panel, or out of sight (still laid out, so Jobs can work)
@@ -64,6 +65,7 @@ function place() {
       floating.on("resize", () => { const b = floating.getContentBounds(); view?.setBounds({ x: 0, y: 0, width: b.width, height: b.height }); });
       floating.on("closed", () => { floating = null; if (mode === "float") { mode = "dock"; place(); onMode?.(mode); } });   // closing the window puts it back in the panel
     }
+    hidden = true;   // so it's drawn afresh when it comes back to the panel
     try { main?.contentView.removeChildView(view); } catch { /* not there */ }
     floating.contentView.addChildView(view);
     const b = floating.getContentBounds(); view.setBounds({ x: 0, y: 0, width: b.width, height: b.height }); view.setVisible(true);
@@ -78,7 +80,12 @@ function place() {
   view.setBounds({ x: Math.round(r.x * (rect ? z : 1)), y: Math.round(r.y * (rect ? z : 1)), width: Math.max(1, Math.round(r.width * (rect ? z : 1))), height: Math.max(1, Math.round(r.height * (rect ? z : 1))) });
   // out of sight = far off the window (13 Dec: on Windows setVisible(false) alone left the page on screen)
   if (!rect) { const b = view.getBounds(); view.setBounds({ x: -30000, y: 0, width: Math.max(b.width, 400), height: Math.max(b.height, 300) }); }
+  // 26 Dec (Justin's PC: after a reload the panel stayed white until Jobs opened another page): out of sight, Windows throws the
+  // page's picture away, and moving it back alone doesn't draw it again. So when it comes back into sight, hide, show and redraw.
+  const away = !rect || rect.x < -1000, back = hidden && !away; hidden = away;
+  if (back) view.setVisible(false);
   view.setVisible(!!rect);
+  if (back) for (const ms of [0, 250]) setTimeout(() => { try { if (view && !hidden) view.webContents.invalidate(); } catch { /* closing */ } }, ms);
 }
 
 // ---- runs inside the page, in our own world. Gives things a ref (e1, e2...) and describes the page in words. ----
