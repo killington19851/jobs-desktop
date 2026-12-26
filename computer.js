@@ -22,6 +22,26 @@ const LAUNCHER = /^(|program manager|search|start|taskbar|start menu|dock|finder
 // what counts as "final": Jobs must ask first (the server's model is told to as well; this catches what it misses)
 const FINAL_KEYS = /^(return|enter|kp_enter)$/i;
 
+// 26 Dec (the first real test on Justin's PC): an app was only known by its window title, so File Explorer (titled with the
+// folder's name) and Edge (a hidden character in "Microsoft Edge") were refused. Titles are cleaned, and on Windows the
+// program behind the window counts too.
+const clean = (t) => String(t || "").replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, "").replace(/\u00a0/g, " ").trim();
+const EXPLORER = /^(file|windows) explorer$/i;
+// Control Panel pages open in File Explorer's own window: still off limits
+const PANEL = /^(all control panel items|control panel.*|programs and features|installed updates|user accounts|manage accounts|system|system and security|security and maintenance|windows (defender )?firewall|network connections|network and (sharing center|internet)|power options|devices and printers|device manager|administrative tools|windows tools|credential manager|internet (options|properties)|backup and restore.*|storage spaces|bitlocker.*|sync center|fonts|startup|remoteapp.*|recovery|file history|default programs|ease of access.*)$/i;
+// programs that can hold anything, so sharing one proves nothing
+const HOSTS = /^(explorer|cmd|powershell|pwsh|windowsterminal|wt|conhost|mmc|rundll32|regedit|control|applicationframehost|systemsettings|wscript|cscript|mshta|msiexec|java|javaw|python|pythonw|node|electron|update|steam)\.exe$/i;
+const SHELL_CLASS = /^(shell_traywnd|shell_secondarytraywnd|progman|workerw|windows\.ui\.core\.corewindow|notifyiconoverflowwindow|multitaskingviewframe|xamlexplorerhostislandwindow)$/i;
+const exeCache = new Map();
+// the program an allowed app's Start menu shortcut runs; none if the shortcut passes it instructions (web apps do that)
+function exeOf(name) {
+  const key = name.toLowerCase(); if (exeCache.has(key)) return exeCache.get(key);
+  let full = "";
+  try { const sc = shortcuts.get(key); if (process.platform === "win32" && sc?.p && /\.lnk$/i.test(sc.p)) { const l = shell.readShortcutLink(sc.p); if (l.target && /\.exe$/i.test(l.target) && !String(l.args || "").trim() && !HOSTS.test(path.win32.basename(l.target))) full = l.target; } } catch { /* title only */ }
+  exeCache.set(key, full); return full;
+}
+let asking = false;
+
 let run = null;   // { task, apps: string[], steps, started, bar, scale, shotW, shotH, onEnd, selfKey, refused, mode, hwnd, src, frame, fx, fy, last }
 
 function bar(win, line) {
@@ -109,12 +129,13 @@ async function frontApp(list) {
   const wants = list.map((a) => a.toLowerCase());
   try {
     for (const w of await loadNut().getWindows()) {
-      const t = String(await w.title || "").toLowerCase();
+      const t = clean(await w.title).toLowerCase();
       if (t && !NEVER.test(t) && wants.some((a) => t.includes(a)) && typeof w.focus === "function") { await w.focus(); return true; }
     }
   } catch { /* fall through to opening it */ }
   if (!shortcuts.size) { try { await apps(); } catch { /* fine */ } }
-  for (const a of wants) { const sc = shortcuts.get(a) || [...shortcuts.values()].find((x) => x.name.toLowerCase().includes(a)); if (sc && !NEVER.test(sc.name)) {
+  for (const a of wants) { if (EXPLORER.test(a) && process.platform === "win32") { await shell.openPath(eApp.getPath("home")); await new Promise((r) => setTimeout(r, 1500)); return true; }
+    const sc = shortcuts.get(a) || [...shortcuts.values()].find((x) => x.name.toLowerCase().includes(a)); if (sc && !NEVER.test(sc.name)) {
     if (sc.p) await shell.openPath(sc.p);
     else if (sc.id && /^[\w.!{}\\ -]+$/.test(sc.id)) require("child_process").execFile("explorer.exe", [`shell:AppsFolder\\${sc.id}`], { windowsHide: true }, () => {});
     else continue;
@@ -123,7 +144,11 @@ async function frontApp(list) {
 }
 
 async function start(win, task, apps) {
-  if (run) return { ok: false, error: "Jobs is already using your computer." };
+  if (run || asking) return { ok: false, error: run ? "Jobs is already using your computer." : "cancelled" };
+  asking = true;
+  try { return await startNow(win, task, apps); } finally { asking = false; }
+}
+async function startNow(win, task, apps) {
   const t = String(task || "").replace(/\s+/g, " ").trim().slice(0, 300), list = (Array.isArray(apps) ? apps : []).map((a) => String(a).replace(/\s*\([^)]*\)/g, "").replace(/[^\p{L}\p{N} .&+-]/gu, "").trim().slice(0, 40)).filter(Boolean).slice(0, 8);
   if (!t) return { ok: false, error: "Say what Jobs should do." };
   if (!list.length) return { ok: false, error: "Name the apps Jobs may use, for example Excel or Notepad." };
@@ -163,7 +188,7 @@ async function bgWindow(list) {
   const wants = list.map((a) => a.toLowerCase());
   const srcs = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } });
   for (const a of wants) for (const sc of srcs) {
-    const n = String(sc.name || ""), h = bg.hwndOf(sc.id);
+    const n = clean(sc.name), h = bg.hwndOf(sc.id);
     if (h && n && !NEVER.test(n) && !SYS_WIN.test(n) && n.toLowerCase().includes(a) && !/^jobs$/i.test(n)) return { hwnd: h, id: sc.id, name: n };
   }
   return null;
@@ -182,10 +207,46 @@ async function needFull(what) {
 }
 
 async function activeTitle() {
-  try { const w = await loadNut().getActiveWindow(); return String(await w.title || "").trim(); } catch { return ""; }
+  try { const w = await loadNut().getActiveWindow(); return clean(await w.title); } catch { return ""; }
 }
-function allowedTitle(title) {
+// open an allowed app, or a folder or document in it. Only the person's own usual folders, only folders and documents
+// (never a program or script), and only in an app they chose.
+const DOC = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|txt|rtf|md|png|jpe?g|gif|webp|bmp|heic)$/i;
+const ROOTS = { desktop: "desktop", documents: "documents", downloads: "downloads", pictures: "pictures", music: "music", videos: "videos" };
+function safePath(raw) {
+  const parts = String(raw || "").replace(/\\/g, "/").split("/").map((x) => x.trim()).filter(Boolean);
+  const root = ROOTS[String(parts[0] || "").toLowerCase()]; if (!root || parts.some((x) => x === ".." || x === "." || /[:*?"<>|]/.test(x))) return null;
+  try { const base = fs.realpathSync(eApp.getPath(root)), full = fs.realpathSync(path.join(base, ...parts.slice(1))); const rel = path.relative(base, full); return rel.startsWith("..") || path.isAbsolute(rel) ? null : full; } catch { return null; }
+}
+async function openIt(i) {
+  const app = run.apps.find((a) => a.toLowerCase() === clean(i.app).toLowerCase());
+  if (!app || NEVER.test(app)) return { ok: false, error: `That isn't one of the apps you may use (${run.apps.join(", ")}).` };
+  if (!shortcuts.size) { try { await apps(); } catch { /* fine */ } }
+  if (!i.path) return (await frontApp([app])) ? { ok: true, text: `Opened ${app}.` } : { ok: false, error: `${app} didn't open.` };
+  const full = safePath(i.path);
+  if (!full) return { ok: false, error: "That isn't there. Use a path like Downloads/Folder, inside Desktop, Documents, Downloads, Pictures, Music or Videos." };
+  if (NEVER.test(path.basename(full))) return { ok: false, error: "Jobs doesn't open that." };
+  if (fs.statSync(full).isDirectory()) {
+    if (process.platform === "win32" && !EXPLORER.test(app)) return { ok: false, error: "Open folders in File Explorer, if it's one of the apps you may use." };
+    const err = await shell.openPath(full); await new Promise((r) => setTimeout(r, 1500));
+    return err ? { ok: false, error: "That folder didn't open." } : { ok: true, text: "Opened the folder." };
+  }
+  if (!DOC.test(full)) return { ok: false, error: "Jobs only opens documents and pictures this way." };
+  const exe = exeOf(app); if (!exe) return { ok: false, error: `Open the file from inside ${app} instead (File, Open).` };
+  try { require("child_process").spawn(exe, [full], { detached: true, stdio: "ignore" }).on("error", () => {}).unref(); } catch { return { ok: false, error: "That file didn't open." }; }
+  await new Promise((r) => setTimeout(r, 3000));
+  return { ok: true, text: `Opened it in ${app}.` };
+}
+function allowedTitle(raw, prog) {
+  const title = clean(raw), inExplorer = prog && prog.exe === "explorer.exe" && /^(cabinetwclass|explorewclass)$/i.test(prog.cls);
+  if (inExplorer && PANEL.test(title)) return { ok: false, why: `Jobs doesn't use "${title.slice(0, 60)}": system settings are off limits.`, hard: true };
   if (NEVER.test(title)) return { ok: false, why: `Jobs doesn't use "${title.slice(0, 60)}": password managers, banking and payment pages, system settings and command windows are off limits.`, hard: true };
+  if (prog && prog.exe) {
+    if (inExplorer && run.apps.some((a) => EXPLORER.test(a))) return { ok: true };
+    if (run.apps.some((a) => path.win32.basename(exeOf(a) || "").toLowerCase() === prog.exe)) return { ok: true };
+    // a window with no title is only fine when it's Windows' own taskbar, Start menu or desktop
+    if (!title && !SHELL_CLASS.test(prog.cls)) return { ok: false, why: `The window in front has no name (${prog.exe}), so Jobs can't tell it's one of the apps you let it use (${run.apps.join(", ")}).` };
+  }
   if (LAUNCHER.test(title) || run.apps.some((a) => title.toLowerCase().includes(a.toLowerCase()))) return { ok: true };
   return { ok: false, why: `The window in front is "${title.slice(0, 60) || "unnamed"}", which isn't one of the apps you let Jobs use (${run.apps.join(", ")}).` };
 }
@@ -199,7 +260,7 @@ async function shot() {
   const src = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: w, height: h } }))[0];
   if (!src) return null;
   run.scale = s; run.shotW = w; run.shotH = h;
-  return { data: src.thumbnail.toJPEG(80).toString("base64"), w, h, window: await activeTitle() };
+  return { data: src.thumbnail.toJPEG(80).toString("base64"), w, h, window: await activeTitle(), can: ["open"] };
 }
 // background mode: the chosen app's window on its own, even when other windows cover it
 async function bgShot(full) {
@@ -266,12 +327,13 @@ async function act(a, confirmed) {
     if (name === "wait") { await new Promise((r) => setTimeout(r, Math.min(10, Math.max(0, Number(i.duration) || 1)) * 1000)); return { ok: true, text: "OK" }; }
     // the Windows key (or Cmd+Space) on its own only opens the Start menu or Spotlight, so it's fine whatever is in front
     const opener = name === "key" && /^(super|win|windows|meta|cmd\+space|super\+s)$/i.test(String(i.text || "").trim());
+    if (name === "open_app") return await openIt(i);   // it checks the app and the path itself; the window in front doesn't matter
     // everything else changes something: check the window in front first
-    const title = await activeTitle(), okWin = opener ? { ok: true } : allowedTitle(title);
+    const prog = process.platform === "win32" ? bg.program() : null, title = prog ? clean(prog.title) : await activeTitle(), okWin = opener ? { ok: true } : allowedTitle(title, prog);
     if (!okWin.ok) {
       if (okWin.hard) { end(okWin.why); return { ok: false, error: okWin.why, stopped: true }; }
       if (++run.refused > 4) { end("Jobs kept trying to use other windows, so it stopped."); return { ok: false, error: okWin.why, stopped: true }; }
-      return { ok: false, error: `${okWin.why} Open one of those apps first.` };
+      return { ok: false, error: `${okWin.why} Open one of those apps first (open_app does that).` };
     }
     if (name === "key" && FINAL_KEYS.test(String(i.text || "")) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) {
       return { ok: false, needConfirm: `Press Enter in "${title.slice(0, 60)}"? That may send something.` };
@@ -376,4 +438,4 @@ async function launch(name) {
   } catch { /* below */ }
   return { ok: false, error: "That app didn't open." };
 }
-module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, allowedTitle: (t, apps) => { const keep = run; run = { apps }; try { return allowedTitle(t); } finally { run = keep; } }, NEVER } };
+module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { keysOf, safePath, setShortcuts: (m) => { shortcuts = m; exeCache.clear(); }, allowedTitle: (t, apps, prog) => { const keep = run; run = { apps }; try { return allowedTitle(t, prog); } finally { run = keep; } }, NEVER } };
