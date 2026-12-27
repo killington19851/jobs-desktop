@@ -16,7 +16,7 @@ const loadNut = () => { if (!nut) nut = require("@nut-tree-fork/nut-js"); return
 
 const MAX_STEPS = 120, MAX_MS = 20 * 60 * 1000, SHOT_W = 1280, SHOT_H = 800;
 // windows Jobs must never touch, whatever the task (matched on the window's title)
-const NEVER = /(1password|bitwarden|lastpass|dashlane|keeper|keepass|nordpass|enpass|roboform|keychain|credential manager|password|passcode|\bbank\b|banking|barclays|hsbc|lloyds|natwest|santander|nationwide|monzo|starling|revolut|halifax|tsb|metro bank|paypal|stripe\.com\/dashboard|checkout|payment|pay now|card details|coinbase|binance|crypto|wallet|system settings|system preferences|control panel|settings$|registry editor|regedit|terminal|powershell|command prompt|cmd\.exe|windows security|task manager|activity monitor|disk utility)/i;
+const NEVER = /(1password|bitwarden|lastpass|dashlane|keeper|keepass|nordpass|enpass|roboform|keychain|credential manager|password|passcode|\bbank\b|banking|barclays|hsbc|lloyds|natwest|santander|nationwide|monzo|starling|revolut|halifax|tsb|metro bank|first direct|virgin money|\bchase uk|tide business|\bwise (account|business)|paypal|stripe\.com\/dashboard|checkout|payment|pay now|card details|coinbase|binance|crypto|wallet|system settings|system preferences|control panel|settings$|registry editor|regedit|terminal|powershell|command prompt|cmd\.exe|windows security|task manager|activity monitor|disk utility)/i;
 // launchers and the desktop are fine to use to open an allowed app
 const LAUNCHER = /^(|program manager|search|start|taskbar|start menu|dock|finder|spotlight|desktop|notification center|windows shell experience host)$/i;
 // what counts as "final": Jobs must ask first (the server's model is told to as well; this catches what it misses)
@@ -167,9 +167,9 @@ async function startNow(win, task, apps) {
   const never = "Jobs never opens password managers, banking or payment pages, or system settings, and it asks you here before anything that sends, buys, deletes or agrees to something.";
   const r = canBg
     ? await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 0, cancelId: 2, buttons: ["In the background", "Take over the screen", "Cancel"],
-      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it." : ""}\n\nIn the background (new): Jobs works inside ${list[0]} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA bar at the top of the screen shows it's working, with Stop. ${never}` })
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIn the background (new): Jobs works inside ${list[0]} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA bar at the top of the screen shows it's working, with Stop. ${never}` })
     : await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Let Jobs do it", "Cancel"],
-      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it." : ""}\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\n${never}` });
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\n${never}` });
   const background = canBg && r.response === 0, full = canBg ? r.response === 1 : r.response === 0;
   if (!background && !full) return { ok: false, error: "cancelled" };
   if (background) {
@@ -252,6 +252,45 @@ async function openIt(i) {
 // read plain text files and rename documents directly. Only when File Explorer (or Finder) is one of the apps they chose, only
 // in their own usual folders, and never anything that deletes, moves, overwrites or changes what's inside a file.
 const FILE_TOOLS = new Set(["list_folder", "read_text", "rename_files"]);
+// 27 Dec (Justin: "Sure do that" to handing a file over): copies of documents and pictures from their usual folders go to the Jobs page,
+// which puts them in their own Jobs Drive. Nothing leaves this computer until they say yes HERE, to these exact names: the page can't
+// answer for them. The originals stay where they are, unchanged. At most 10 files, 25 MB each and 60 MB together.
+const GIVE_EACH = 25 * 1024 * 1024, GIVE_ALL = 60 * 1024 * 1024;
+const MIME = { pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", odt: "application/vnd.oasis.opendocument.text", ods: "application/vnd.oasis.opendocument.spreadsheet", odp: "application/vnd.oasis.opendocument.presentation", csv: "text/csv", txt: "text/plain", md: "text/markdown", rtf: "application/rtf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", heic: "image/heic" };
+async function giveFiles(i, ask = (q, names) => confirm(run.win, q, names)) {
+  if (!run.apps.some((a) => EXPLORER.test(a) || FINDER.test(a))) return { ok: false, error: "Files can only be used when File Explorer (or Finder) is one of the apps you may use." };
+  const paths = (Array.isArray(i.paths) ? i.paths : [i.path]).filter(Boolean); if (!paths.length) return { ok: false, error: "Say which files to save." };
+  if (paths.length > 10) return { ok: false, error: "That's more than 10 files. Do up to 10 at a time." };
+  const good = [], bad = []; let all = 0;
+  for (const p of paths) {
+    const raw = String(p).slice(0, 160), full = safePath(p), no = (why) => bad.push(`NOT saved: ${raw} (${why})`);
+    if (!full) { no("it isn't there"); continue; }
+    if (good.some((g) => g.full === full)) continue;
+    const name = path.basename(full);
+    try {
+      const st = fs.statSync(full);
+      if (!st.isFile() || !DOC.test(name) || !shown(name)) { no("only documents and pictures can be saved"); continue; }
+      if (SECRET.test(name)) { no("Jobs doesn't touch that file"); continue; }
+      if (!st.size) { no("it's empty"); continue; }
+      if (st.size > GIVE_EACH) { no("it's over 25 MB"); continue; }
+      if (all + st.size > GIVE_ALL) { no("that's over 60 MB together: do it next time"); continue; }
+      all += st.size; good.push({ full, name, size: st.size });
+    } catch { no("it couldn't be read"); }
+  }
+  if (!good.length) return { ok: false, error: bad.join("\n") || "There was nothing to save." };
+  const me = run;
+  // every name goes in the part of the window that is never cut short
+  if (!(await ask(`Save ${good.length === 1 ? "a copy of this file" : `copies of these ${good.length} files`} in your Jobs Drive?`,
+    `${good.map((g) => g.name).join("\n")}\n\nThe original${good.length === 1 ? " stays" : "s stay"} on this computer.`)))
+    return { ok: false, error: "The person said no, so no files were saved. Don't ask again." };
+  if (run !== me) return { ok: false, error: "Stopped.", stopped: true };
+  const files = [];
+  for (const g of good) {
+    try { const data = await fs.promises.readFile(g.full); if (data.length > GIVE_EACH) throw new Error("grew"); files.push({ name: g.name, type: MIME[path.extname(g.name).slice(1).toLowerCase()] || "application/octet-stream", size: data.length, data: new Uint8Array(data) }); }
+    catch { bad.push(`NOT saved: ${g.name} (it couldn't be read)`); }
+  }
+  return files.length ? { ok: true, files, text: bad.join("\n") } : { ok: false, error: bad.join("\n") };
+}
 const SECRET = /(password|passcode|keepass|recovery (code|key|phrase)|seed phrase|private key)/i;
 const PLAIN = /\.(txt|csv|md)$/i, FINDER = /^finder$/i;
 const shown = (n) => !/^[.~]/.test(n) && !/^(desktop\.ini|thumbs\.db)$/i.test(n);
@@ -327,7 +366,7 @@ async function shot() {
   const src = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: w, height: h } }))[0];
   if (!src) return null;
   run.scale = s; run.shotW = w; run.shotH = h;
-  return { data: src.thumbnail.toJPEG(80).toString("base64"), w, h, window: await activeTitle(), can: ["open", "files"] };
+  return { data: src.thumbnail.toJPEG(80).toString("base64"), w, h, window: await activeTitle(), can: ["open", "files", "give"] };
 }
 // background mode: the chosen app's window on its own, even when other windows cover it
 async function bgShot(full) {
@@ -338,7 +377,7 @@ async function bgShot(full) {
   if (!src || src.thumbnail.isEmpty()) return null;
   const z = src.thumbnail.getSize();
   if (!full) { run.frame = f; run.fx = f.w / z.width; run.fy = f.h / z.height; run.shotW = z.width; run.shotH = z.height; }
-  return { img: src.thumbnail, data: src.thumbnail.toJPEG(80).toString("base64"), w: z.width, h: z.height, window: bg.title(run.hwnd), can: ["files"],
+  return { img: src.thumbnail, data: src.thumbnail.toJPEG(80).toString("base64"), w: z.width, h: z.height, window: bg.title(run.hwnd), can: ["files", "give"],
     note: `This screenshot shows only the "${bg.title(run.hwnd).slice(0, 60)}" window, not the whole screen: Jobs works in it in the background while the person keeps using their computer, and coordinates are in this picture. Clicks, typing, scrolling and single keys (Enter, Tab, arrows, Backspace, Escape) work. Key combinations such as Ctrl+S, and dragging, need the whole screen and the person is asked first, so use the app's menus and buttons where you can.` };
 }
 async function zoom(region) {
@@ -390,6 +429,7 @@ async function act(a, confirmed) {
   try {
     if (name === "screenshot") { const s = await shot(); return s ? { ok: true, image: s.data, window: s.window } : { ok: false, error: "No screenshot." }; }
     if (FILE_TOOLS.has(name)) return fileTool(name, i);
+    if (name === "save_to_drive") return await giveFiles(i);
     if (run.mode === "bg") return await bgAct(name, i, confirmed);
     if (name === "zoom") { const z = await zoom(i.region); return z ? { ok: true, image: z.data } : { ok: false, error: "That area can't be shown." }; }
     if (name === "cursor_position") { const p = await mouse.getPosition(); const s = run.scale || 1; return { ok: true, text: `X=${Math.round(p.x * s)}, Y=${Math.round(p.y * s)}` }; }
@@ -492,10 +532,10 @@ async function bgAct(name, i, confirmed) {
   return { ok: false, error: `Jobs can't do "${name}" in the background.` };
 }
 
-async function confirm(win, question) {
+async function confirm(win, question, detail = "") {
   if (!run) return false;
   run.bar?.hide();
-  const r = await dialog.showMessageBox({ type: "question", title: "Jobs is asking", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Yes, go ahead", "No"], message: String(question || "Go ahead?").slice(0, 300), detail: `Task: ${run.task}` });
+  const r = await dialog.showMessageBox({ type: "question", title: "Jobs is asking", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Yes, go ahead", "No"], message: String(question || "Go ahead?").slice(0, 300), detail: `${detail ? `${detail}\n\n` : ""}Task: ${run.task}` });
   run?.bar?.showInactive();
   return r.response === 0;
 }
@@ -513,4 +553,4 @@ async function launch(name) {
   } catch { /* below */ }
   return { ok: false, error: "That app didn't open." };
 }
-module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { fileTool: (n, i, apps) => { const keep = run; run = { apps }; try { return fileTool(n, i); } finally { run = keep; } }, keysOf, safePath, learn: (p, apps) => { const keep = run; run = { apps }; try { learn(p); } finally { run = keep; } }, setShortcuts: (m) => { shortcuts = m; exeCache.clear(); }, allowedTitle: (t, apps, prog) => { const keep = run; run = { apps }; try { return allowedTitle(t, prog); } finally { run = keep; } }, NEVER } };
+module.exports = { launch, start, apps, icons, shot: async () => { const s = await shot(); if (s && s.img) delete s.img; return s; }, act, confirm, stop: (why) => end(why || "Stopped."), running: () => !!run, _test: { giveFiles: async (i, apps, ask) => { const keep = run; run = { apps }; try { return await giveFiles(i, ask); } finally { run = keep; } }, fileTool: (n, i, apps) => { const keep = run; run = { apps }; try { return fileTool(n, i); } finally { run = keep; } }, keysOf, safePath, learn: (p, apps) => { const keep = run; run = { apps }; try { learn(p); } finally { run = keep; } }, setShortcuts: (m) => { shortcuts = m; exeCache.clear(); }, allowedTitle: (t, apps, prog) => { const keep = run; run = { apps }; try { return allowedTitle(t, prog); } finally { run = keep; } }, NEVER } };
