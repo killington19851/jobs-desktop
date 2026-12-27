@@ -167,15 +167,22 @@ async function startNow(win, task, apps) {
   const never = "Jobs never opens password managers, banking or payment pages, or system settings, and it asks you here before anything that sends, buys, deletes or agrees to something.";
   const r = canBg
     ? await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 0, cancelId: 2, buttons: ["In the background", "Take over the screen", "Cancel"],
-      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIn the background (new): Jobs works inside ${list[0]} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA bar at the top of the screen shows it's working, with Stop. ${never}` })
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIn the background: Jobs works ${EXPLORER.test(list[0]) ? "with your files" : `inside ${list[0]}`} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA bar at the top of the screen shows it's working, with Stop. ${never}` })
     : await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Let Jobs do it", "Cancel"],
       message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\n${never}` });
   const background = canBg && r.response === 0, full = canBg ? r.response === 1 : r.response === 0;
   if (!background && !full) return { ok: false, error: "cancelled" };
   if (background) {
-    let found = await bgWindow(list);
-    if (!found) { try { await frontApp(list); } catch { /* fine */ } await new Promise((res) => setTimeout(res, 1500)); found = await bgWindow(list); }
-    if (!found) return { ok: false, error: `Open ${list[0]} first, then try again.` };
+    // 27 Dec (Justin: "I tried in the background this time so I could keep using my computer but that did not work"): finding, reading,
+    // renaming and saving files needs no window at all, so a files job runs without one and nothing opens in front of them
+    const isFiles = (a) => EXPLORER.test(a), others = list.filter((a) => !isFiles(a)), files = others.length < list.length;
+    let found = others.length ? await bgWindow(others) : null;
+    if (!found && others.length && !isFiles(list[0])) { try { await frontApp(others); } catch { /* fine */ } await new Promise((res) => setTimeout(res, 1500)); found = await bgWindow(others); }
+    if (!found && files) {
+      run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win, "Jobs is working with your files"), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", files: true, last: 0 };
+      return { ok: true, mode: "background" };
+    }
+    if (!found) return { ok: false, error: `Open ${others[0]} first, then try again.` };
     try { bg.restore(found.hwnd); } catch { /* fine */ }
     run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win, `Jobs is working in ${found.name.slice(0, 40)}`), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", hwnd: found.hwnd, src: found.id, last: 0 };
     return { ok: true, mode: "background" };
@@ -198,7 +205,7 @@ async function bgWindow(list) {
   const srcs = await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } });
   for (const a of wants) for (const sc of srcs) {
     const n = clean(sc.name), h = bg.hwndOf(sc.id);
-    if (h && n && !NEVER.test(n) && !SYS_WIN.test(n) && n.toLowerCase().includes(a) && !/^jobs$/i.test(n)) return { hwnd: h, id: sc.id, name: n };
+    if (h && n && !NEVER.test(n) && !SYS_WIN.test(n) && clean(n).toLowerCase().includes(a) && !/^jobs$/i.test(n)) return { hwnd: h, id: sc.id, name: n };
   }
   return null;
 }
@@ -208,7 +215,7 @@ async function needFull(what) {
     message: `To ${what}, Jobs needs to take over the screen. Is that OK?`, detail: `Task: ${run?.task || ""}\n\nJobs will move the mouse and type for the rest of this task, so don't use the computer meanwhile. Press Esc to stop it.` });
   if (!run) return { ok: false, error: "Jobs isn't using the computer any more.", stopped: true };
   if (r.response !== 0) return { ok: false, error: "The person kept Jobs in the background, so that step can't be done here. Do it another way (for example with the app's menus or buttons), or finish and say what's left." };
-  run.mode = "full";
+  run.mode = "full"; run.files = false;
   try { run.bar?.destroy(); } catch { /* fine */ }
   run.bar = bar(run.win);
   await goFull(run.apps);
@@ -377,6 +384,7 @@ function allowedTitle(raw, prog) {
 // a screenshot of the main screen, scaled to fit 1280x800 (the size the model works in); coordinates come back in that size
 async function shot() {
   if (!run) return null;
+  if (run.files) return { w: 0, h: 0, window: "", can: ["files", "give"], note: "There is no picture and no window: Jobs is working with files only, in the background, while the person keeps using their computer. Use list_folder (with find), read_text, rename_files and save_to_drive. Don't ask for screenshots or click. Only if the task can't be done with those, use a click or a key: the person is then asked whether Jobs may take over the screen." };
   if (run.mode === "bg") return bgShot();
   const d = eScreen.getPrimaryDisplay(), W = d.size.width, H = d.size.height;
   const s = Math.min(1, SHOT_W / W, SHOT_H / H), w = Math.round(W * s), h = Math.round(H * s);
@@ -444,9 +452,10 @@ async function act(a, confirmed) {
   const name = String(a?.name || ""), i = a?.input || {};
   const { mouse, keyboard, Button, straightTo } = loadNut();
   try {
-    if (name === "screenshot") { const s = await shot(); return s ? { ok: true, image: s.data, window: s.window } : { ok: false, error: "No screenshot." }; }
+    if (name === "screenshot" && !run.files) { const s = await shot(); return s ? { ok: true, image: s.data, window: s.window } : { ok: false, error: "No screenshot." }; }
     if (FILE_TOOLS.has(name)) return fileTool(name, i);
     if (name === "save_to_drive") return await giveFiles(i);
+    if (run.files) return name === "screenshot" || name === "zoom" || name === "cursor_position" ? { ok: true, text: "There's no picture: this task works with files only. Use the file tools." } : name === "wait" ? { ok: true, text: "OK" } : await needFull(name === "open_app" ? `open ${clean(i.app).slice(0, 40) || "an app"}` : "use the mouse and keyboard");
     if (run.mode === "bg") return await bgAct(name, i, confirmed);
     if (name === "zoom") { const z = await zoom(i.region); return z ? { ok: true, image: z.data } : { ok: false, error: "That area can't be shown." }; }
     if (name === "cursor_position") { const p = await mouse.getPosition(); const s = run.scale || 1; return { ok: true, text: `X=${Math.round(p.x * s)}, Y=${Math.round(p.y * s)}` }; }
@@ -509,7 +518,7 @@ async function act(a, confirmed) {
 // one step in background mode: sent to the chosen window as window messages; the real mouse and keyboard aren't used
 async function bgAct(name, i, confirmed) {
   if (!bg.alive(run.hwnd)) { end("The app's window was closed."); return { ok: false, error: "The app's window was closed.", stopped: true }; }
-  const title = bg.title(run.hwnd), okWin = allowedTitle(title);
+  const title = bg.title(run.hwnd), okWin = allowedTitle(title, bg.program(run.hwnd));
   if (!okWin.ok) {
     if (okWin.hard) { end(okWin.why); return { ok: false, error: okWin.why, stopped: true }; }
     if (/^jobs is/i.test(title) || !title) { /* an app with no title yet: allowed, it's the window they chose */ }
