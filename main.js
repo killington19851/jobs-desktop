@@ -392,7 +392,7 @@ function startUpdates() {
   });
   autoUpdater.on("error", () => { /* offline or GitHub busy: try again later */ });
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
-  setTimeout(check, 10_000); setInterval(check, 4 * 3600_000);
+  setTimeout(check, 10_000); setInterval(check, 3600_000);   // every hour (27 Dec, was every four: a new version took too long to turn up)
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
