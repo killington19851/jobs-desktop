@@ -56,8 +56,7 @@ function program(hwnd) {
 }
 const ok = () => { try { load(); return true; } catch { return false; } };
 // "window:123456:0" (desktopCapturer's id on Windows) → a window handle koffi can pass
-const hwndOf = (sourceId) => { const m = /^window:(\d+):/.exec(String(sourceId || "")); if (!m) return null; load(); return k.as(BigInt(m[1]) === 0n ? null : Number(m[1]), "intptr") ?? null; };
-const handle = (n) => { load(); return k.decode(Buffer.from(new BigUint64Array([BigInt(n)]).buffer), "intptr"); };
+const hwndOf = (sourceId) => { const m = /^window:(\d+):/.exec(String(sourceId || "")); return m ? Number(m[1]) || null : null; };   // 27 Dec: a plain number is what koffi takes here. Casting it threw, so background mode never started
 function title(h) { const U = load(); const buf = new Uint16Array(256); const n = U.GetWindowTextW(h, buf, 256); return String.fromCharCode(...buf.slice(0, Math.max(0, n))); }
 // the window as it shows on screen (without the invisible resize border Windows 10 and 11 add)
 function frame(h) {
@@ -94,7 +93,7 @@ async function click(top, sx, sy, kind) {
 function move(top, sx, sy) { const t = target(top, sx, sy); post(t.h, 0x0200, 0, lp(t.x, t.y)); }
 function scroll(top, sx, sy, dir, clicks) {
   const t = target(top, sx, sy), n = Math.max(1, Math.min(30, clicks)), delta = (dir === "up" || dir === "left" ? 120 : -120) * n;
-  post(t.h, dir === "left" || dir === "right" ? 0x020e : 0x020a, (delta & 0xffff) << 16, lp(sx, sy));   // WM_MOUSEHWHEEL / WM_MOUSEWHEEL take screen points
+  post(t.h, dir === "left" || dir === "right" ? 0x020e : 0x020a, ((delta & 0xffff) << 16) >>> 0, lp(sx, sy));   // WM_MOUSEHWHEEL / WM_MOUSEWHEEL take screen points
 }
 // where typing goes: the control that has the keyboard in that app (it keeps it while the app is in the background)
 function focusOf(top, fallback) {
