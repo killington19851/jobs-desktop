@@ -325,8 +325,25 @@ function fileTool(name, i) {
   if (name === "list_folder") {
     const full = safePath(i.path); if (!full) return { ok: false, error: gone };
     if (!fs.statSync(full).isDirectory()) return { ok: false, error: "That's a file, not a folder." };
-    const l = fs.readdirSync(full, { withFileTypes: true }).filter((e) => shown(e.name) && !e.isSymbolicLink()).slice(0, 200);
-    return { ok: true, text: l.length ? l.map((e) => (e.isDirectory() ? `${e.name}/ (folder)` : e.name)).join("\n") : "The folder is empty." };
+    // 27 Dec (a Downloads folder with hundreds of files: the list stopped at 200, part-way through the alphabet, so Jobs went clicking
+    // through File Explorer): newest first, it says how many there are, and "find" looks for words in the names, folders inside included
+    const words = String(i.find || "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6), all = [], until = Date.now() + 3000; let looked = 0, cut = false;
+    const walk = (dir, rel, depth) => {
+      let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) {
+        if (!shown(e.name) || e.isSymbolicLink()) continue;
+        if (++looked > 20000 || Date.now() > until) { cut = true; return; }
+        const r = rel ? `${rel}/${e.name}` : e.name, isDir = e.isDirectory();
+        if (!words.length || words.every((w) => e.name.toLowerCase().includes(w))) all.push({ r, isDir, p: path.join(dir, e.name) });
+        if (words.length && isDir && depth < 3) walk(path.join(dir, e.name), r, depth + 1);
+      }
+    };
+    walk(full, "", 0);
+    for (const e of all) { try { e.at = fs.statSync(e.p).mtimeMs; } catch { e.at = 0; } }
+    all.sort((a, b) => b.at - a.at);
+    const day = (t) => { const d = new Date(t); return t ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : ""; };
+    const more = all.length > 200 ? `\n(${all.length} in all; these are the newest 200. Use find to look for a name.)` : cut ? "\n(There was too much to look through, so some may be missing.)" : "";
+    return { ok: true, text: all.length ? `Newest first:\n${all.slice(0, 200).map((e) => `${e.r}${e.isDir ? "/ (folder)" : ""}${e.at ? `  [${day(e.at)}]` : ""}`).join("\n")}${more}` : words.length ? `Nothing there has "${words.join(" ")}" in its name.${more}` : "The folder is empty." };
   }
   const paths = (Array.isArray(i.paths) ? i.paths : [i.path]).filter(Boolean).slice(0, 20); if (!paths.length) return { ok: false, error: "Say which files to read." };
   return { ok: true, text: paths.map((p) => {
