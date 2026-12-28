@@ -98,7 +98,7 @@ async function click(top, sx, sy, kind) {
   if (kind === "middle") { post(t.h, 0x0207, 0x10, l); await sleep(30); post(t.h, 0x0208, 0, l); return t; }
   post(t.h, 0x0201, 1, l); await sleep(30); post(t.h, 0x0202, 0, l);   // WM_LBUTTONDOWN / UP
   if (kind === "double" || kind === "triple") { await sleep(40); post(t.h, 0x0203, 1, l); await sleep(30); post(t.h, 0x0202, 0, l); }   // WM_LBUTTONDBLCLK
-  if (kind === "triple") { await sleep(40); post(t.h, 0x0201, 1, l); await sleep(30); post(t.h, 0x0202, 0, l); }
+  if (kind === "triple") { await sleep(40); post(t.h, 0x0201, 1, l); await sleep(30); post(t.h, 0x0202, 0, l); await sleep(40); selectAll(top, true, t.h); }
   return t;
 }
 function move(top, sx, sy) { const t = target(top, sx, sy); post(t.h, 0x0200, 0, lp(t.x, t.y)); }
@@ -130,14 +130,25 @@ function vkOf(name) {
   if (/^f([1-9]|1[0-9]|2[0-4])$/.test(n)) return 0x6f + Number(n.slice(1));
   return null;
 }
+// everything in the text box that has the keyboard, selected the way Ctrl+A would. Only real Windows text boxes (Edit and
+// RichEdit); false for anything else. "one": only a one-line box, such as "File name" in a Save window.
+function selectAll(top, one, fallback) {
+  try {
+    const U = load(), h = focusOf(top, fallback), cb = new Uint16Array(64), c = k.load("user32.dll").func("int __stdcall GetClassNameW(intptr hWnd, _Out_ uint16 *buf, int max)");
+    const n = c(h, cb, 64), cls = String.fromCharCode(...cb.slice(0, Math.max(0, n)));
+    if (!/^(edit|rich_?edit.*)$/i.test(cls) || (one && (!/^edit$/i.test(cls) || U.GetWindowLongW(h, -16) & 4))) return false;   // 4 = ES_MULTILINE
+    post(h, 0x00b1, 0, -1); return true;   // EM_SETSEL, start to end
+  } catch { return false; }
+}
+const front = () => { try { load(); return k.load("user32.dll").func("intptr __stdcall GetForegroundWindow()")(); } catch { return 0; } };
 function key(top, name, fallback) {
   const vk = vkOf(name); if (vk === null) return false;
   const U = load(), h = focusOf(top, fallback), sc = U.MapVirtualKeyW(vk, 0) & 0xff;
   post(h, 0x0100, vk, 1 | (sc << 16));   // WM_KEYDOWN
-  const ch = { 0x0d: 13, 0x09: 9, 0x08: 8, 0x1b: 27, 0x20: 32 }[vk];
-  if (ch) post(h, 0x0102, ch, 1 | (sc << 16));   // WM_CHAR for the keys that also type something
+  // 28 Dec (the shopping list test: a blank line after every item): no WM_CHAR here. The app makes its own from the key press,
+  // so sending one as well pressed Enter, Tab, Space and Backspace twice.
   post(h, 0x0101, vk, 1 | (sc << 16) | (1 << 30) | (1 << 31));   // WM_KEYUP
   return true;
 }
 
-module.exports = { ok, program, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, seen, above, restore, click, move, scroll, type, key, vkOf };
+module.exports = { ok, program, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, seen, above, restore, click, move, scroll, type, key, selectAll, front, vkOf };
