@@ -8,6 +8,7 @@ const is = (ok, what, more = "") => { if (!ok) bad++; console.log(`${ok ? "ok  "
 async function pic(name) {
   const d = screen.getPrimaryDisplay(), W = Math.round(d.size.width * d.scaleFactor), H = Math.round(d.size.height * d.scaleFactor);
   const t = (await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: W, height: H } }))[0].thumbnail; fs.writeFileSync(path.join(out, `${SHOW ? "" : "hidden-"}${name}.png`), t.toPNG());
+  if (process.env.JOBS_TEST_LOG && ["full", "app", "app-covered"].includes(name)) console.log(`PIC ${SHOW ? "" : "hidden-"}${name} ${t.resize({ width: 640 }).toJPEG(60).toString("base64")}`);
   const s = t.getSize(), px = t.toBitmap(); return (x, y) => { const i = (Math.round(y) * s.width + Math.round(x)) * 4; return [px[i + 2], px[i + 1], px[i]]; };
 }
 const purple = ([r, g, b]) => Math.abs(r - 107) < 30 && Math.abs(g - 78) < 30 && b > 215;
@@ -17,10 +18,13 @@ app.whenReady().then(async () => {
   try {
     fs.mkdirSync(out, { recursive: true });
     const win = new BrowserWindow({ title: "Jobs", x: 60, y: 420, width: 300, height: 200 }); win.loadURL("data:text/html,<title>Jobs</title>Jobs"); await sleep(800);
-    const d = screen.getPrimaryDisplay(), W = d.size.width * d.scaleFactor, H = d.size.height * d.scaleFactor;
+    const d = screen.getPrimaryDisplay(), W = d.size.width * d.scaleFactor, H = d.size.height * d.scaleFactor, H2 = H / 2;
     look.begin(win, { task: "Put the June invoices in a table", mode: "full" }); await sleep(2500);
     let at = await pic("full"); is(purple(at(1, H / 2)) === SHOW && purple(at(W - 2, H / 2)) === SHOW && purple(at(W / 4, 1)) === SHOW, SHOW ? "whole screen: border shows" : "whole screen: border left out of pictures", at(1, H / 2));
     is(/^Jobs is using your computer \| Press Esc.*false$/.test(await bar()), "bar: working", await bar());
+    if (WIN) { const U = require("koffi").load("user32.dll"), G = U.func("bool __stdcall GetWindowDisplayAffinity(intptr h, _Out_ uint32 *a)"), S = U.func("bool __stdcall SetWindowDisplayAffinity(intptr h, uint32 a)"), H = (w) => Number(w.getNativeWindowHandle().readBigUInt64LE()), aff = (w) => { const a = [0]; const ok = G(H(w), a); return `${ok}/${a[0]}`; };
+      const { edge, bar: b } = look._now(), bp = b.getBounds(), k = d.scaleFactor; console.log("DIAG os", require("os").release(), "edge", aff(edge), "bar", aff(b), "bar pixel", at((bp.x + 5) * k, (bp.y + 5) * k));
+      if (!SHOW) { edge.setContentProtection(true); await sleep(500); at = await pic("again1"); console.log("DIAG set after show", aff(edge), at(1, H2)); console.log("DIAG direct", S(H(edge), 0x11), aff(edge)); await sleep(500); at = await pic("again2"); console.log("DIAG pixel", at(1, H2)); } }
     look.state("needs"); await sleep(700); at = await pic("needs"); is(!purple(at(1, H / 2)), "needs you: no border"); is(/^Jobs needs you.*false$/.test(await bar()), "bar: needs you", await bar());
     look.state("working"); await sleep(500); if (SHOW) { at = await pic("again"); is(purple(at(1, H / 2)), "border comes back"); }
     look.finish("done"); await sleep(600); at = await pic("done"); is(!purple(at(1, H / 2)), "finished: border gone"); is(/^Jobs has finished.*true$/.test(await bar()), "bar: finished, no Stop", await bar());

@@ -66,7 +66,7 @@ function paint() {
   const r = now; if (!r) return;
   const [a, b] = words(r.state), on = r.state === "working" || r.state === "needs";
   if (r.barReady && !r.bar.isDestroyed()) r.bar.webContents.executeJavaScript(`say(${JSON.stringify(a)},${JSON.stringify(b)},${JSON.stringify(LINE[r.state])},${on})`).then(() => { if (!r.bar.isDestroyed() && !r.bar.isVisible()) r.bar.showInactive(); }).catch(() => {});
-  if (r.edgeReady && r.mode === "full" && !r.edge.isDestroyed()) { if (r.state === "working") r.edge.showInactive(); else r.edge.hide(); }
+  if (r.edgeReady && r.mode === "full" && !r.edge.isDestroyed()) { if (r.state === "working") { r.edge.showInactive(); if (!r.bar.isDestroyed() && r.bar.isVisible()) r.bar.moveTop(); } else r.edge.hide(); }
   follow(); taskbar(r.state);
 }
 function drop(r) {

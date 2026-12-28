@@ -9,6 +9,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 12
+    env:
+      JOBS_TEST_LOG: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
