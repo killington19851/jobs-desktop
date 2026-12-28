@@ -32,7 +32,8 @@
       "build/tray.png",
       "computer.js",
       "main.js",
-      "preload.js"
+      "preload.js",
+      "working.js"
     ],
     "directories": {
       "output": "dist",

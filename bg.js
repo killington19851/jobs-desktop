@@ -27,6 +27,9 @@ function load() {
     GetWindowThreadProcessId: u.func("uint32 __stdcall GetWindowThreadProcessId(intptr hWnd, _Out_ uint32 *pid)"),
     GetGUIThreadInfo: u.func("bool __stdcall GetGUIThreadInfo(uint32 tid, _Inout_ XE_GUITHREADINFO *gui)"),
     GetWindowTextW: u.func("int __stdcall GetWindowTextW(intptr hWnd, _Out_ uint16 *buf, int max)"),
+    GetWindow: u.func("intptr __stdcall GetWindow(intptr hWnd, uint32 cmd)"),
+    GetWindowLongW: u.func("int32 __stdcall GetWindowLongW(intptr hWnd, int index)"),
+    SetWindowPos: u.func("bool __stdcall SetWindowPos(intptr hWnd, intptr after, int x, int y, int cx, int cy, uint32 flags)"),
     MapVirtualKeyW: u.func("uint32 __stdcall MapVirtualKeyW(uint32 code, uint32 type)"),
   };
   D = { DwmGetWindowAttribute: d.func("int32 __stdcall DwmGetWindowAttribute(intptr hWnd, uint32 attr, _Out_ XE_RECT *r, uint32 size)") };
@@ -65,6 +68,14 @@ function frame(h) {
   return { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top };
 }
 function restore(h) { const U = load(); if (U.IsIconic(h)) U.ShowWindow(h, 4); }   // 4 = SW_SHOWNOACTIVATE: back on screen, not in front
+// 28 Dec: for the border round the app (working.js). Is the window really on screen (not minimised, not on another desktop)?
+function seen(h) { const U = load(), r = {}; return !U.IsIconic(h) && !(D.DwmGetWindowAttribute(h, 14, r, 4) === 0 && r.left); }   // 14 = DWMWA_CLOAKED
+// put the border just in front of its window, so anything that covers the window covers the border too
+function above(edge, h) {
+  const U = load(), prev = Number(U.GetWindow(h, 3)); if (prev === edge) return;   // 3 = GW_HWNDPREV: the window just in front
+  const top = (w) => !!(U.GetWindowLongW(w, -20) & 8);   // WS_EX_TOPMOST
+  U.SetWindowPos(edge, top(h) ? -1 : !prev || top(prev) ? 0 : prev, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);   // no size, no move, no activate, leave its owner
+}
 // the deepest visible child control under a screen point, and the point in its own coordinates
 function target(top, sx, sy) {
   const U = load(); let h = top;
@@ -129,4 +140,4 @@ function key(top, name, fallback) {
   return true;
 }
 
-module.exports = { ok, program, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, restore, click, move, scroll, type, key, vkOf };
+module.exports = { ok, program, hwndOf, alive: (h) => !!h && load().IsWindow(h), title, frame, seen, above, restore, click, move, scroll, type, key, vkOf };
