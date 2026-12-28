@@ -395,7 +395,7 @@ async function bgShot(full) {
   const z = src.thumbnail.getSize();
   if (!full) { run.frame = f; run.fx = f.w / z.width; run.fy = f.h / z.height; run.shotW = z.width; run.shotH = z.height; }
   return { img: src.thumbnail, data: src.thumbnail.toJPEG(80).toString("base64"), w: z.width, h: z.height, window: bg.title(run.hwnd), can: ["files", "give"],
-    note: `This screenshot shows only the "${bg.title(run.hwnd).slice(0, 60)}" window, not the whole screen: Jobs works in it in the background while the person keeps using their computer, and coordinates are in this picture. Clicks, typing, scrolling and single keys (Enter, Tab, arrows, Backspace, Escape) work. Key combinations such as Ctrl+S, and dragging, need the whole screen and the person is asked first, so use the app's menus and buttons where you can.` };
+    note: `This screenshot shows only the "${bg.title(run.hwnd).slice(0, 60)}" window, not the whole screen: Jobs works in it in the background while the person keeps using their computer, and coordinates are in this picture. Clicks, typing, scrolling, single keys (Enter, Tab, arrows, Backspace, Escape) and, in text boxes, Ctrl+A work. Other key combinations such as Ctrl+S, and dragging, need the whole screen and the person is asked first, so use the app's menus and buttons where you can.` };
 }
 async function zoom(region) {
   const [x0, y0, x1, y1] = (region || []).map(Number);
@@ -475,6 +475,8 @@ async function act(a, confirmed) {
         else if (name === "double_click") await mouse.doubleClick(Button.LEFT); else { await mouse.click(Button.LEFT); await mouse.click(Button.LEFT); await mouse.click(Button.LEFT); }
         if (mods.length) await keyboard.releaseKey(...mods);
       });
+      // 28 Dec: three clicks only pick one word in a one-line Windows box ("File name"), so the new name was typed inside the old one
+      if (name === "triple_click" && process.platform === "win32" && !mods.length) { await new Promise((r) => setTimeout(r, 60)); bg.selectAll(bg.front(), true); }
       return { ok: true, text: "OK" };
     }
     if (name === "left_click_drag") { await move(i.start_coordinate); await mouse.pressButton(Button.LEFT); await move(i.coordinate); await mouse.releaseButton(Button.LEFT); return { ok: true, text: "OK" }; }
@@ -541,6 +543,7 @@ async function bgAct(name, i, confirmed) {
   }
   if (name === "key") {
     const txt = String(i.text || "");
+    if (/^(ctrl|control)\+a$/i.test(txt.trim()) && bg.selectAll(run.hwnd)) { await new Promise((r) => setTimeout(r, 60)); return { ok: true, text: "OK" }; }   // 28 Dec: no need to ask for the whole screen just to select the text
     if (bg.vkOf(txt) === null) return needFull(`press ${txt}`);
     if (FINAL_KEYS.test(txt) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) return { ok: false, needConfirm: `Press Enter in "${title.slice(0, 60)}"? That may send something.` };
     const times = Math.min(30, Math.max(1, Number(i.repeat) || 1));
