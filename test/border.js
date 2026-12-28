@@ -28,6 +28,15 @@ app.whenReady().then(async () => {
     look.finish("done"); await sleep(600); at = await pic("done"); is(!purple(at(1, H / 2)), "finished: border gone"); is(/^Jobs has finished.*true$/.test(await bar()), "bar: finished, no Stop", await bar());
     await sleep(6200); is(!look._now(), "bar goes by itself");
     look.begin(win, { task: "Rename files", mode: "files" }); await sleep(1200); is(!look._now().edge, "files: no border"); look.finish("stopped"); await sleep(400); is(/^Jobs stopped/.test(await bar()), "bar: stopped"); look.finish("stopped", true); is(!look._now(), "closing Jobs clears it at once");
+    // a new text file, saved without a Save window
+    const T = require("../computer")._test, docs = app.getPath("documents"), nm = `Jobs test ${Date.now()}`; fs.mkdirSync(docs, { recursive: true });
+    let w = await T.writeText({ path: `Documents/${nm}`, text: "one\ntwo", app: "Notepad" }, ["Notepad"]); const made = path.join(docs, `${nm}.txt`);
+    is(w.ok && fs.readFileSync(made, "utf8") === (WIN ? "one\r\ntwo" : "one\ntwo") && w.files[0].name === `${nm}.txt`, "write a new file", JSON.stringify(w.text || w.error));
+    if (WIN) is(/open in Notepad/.test(w.text), "and it opens in Notepad"); await sleep(WIN ? 3000 : 0);
+    w = await T.writeText({ path: `Documents/${nm}.txt`, text: "x" }, ["Notepad"]); is(!w.ok && /never replaces/.test(w.error) && fs.readFileSync(made, "utf8").startsWith("one"), "never replaces a file");
+    for (const bad2 of ["Documents/../secret.txt", "C:/Windows/a.txt", "Documents/a.exe.", "Documents/con.txt", "Documents/my passwords.txt", "Documents/a?b.txt", ""]) { w = await T.writeText({ path: bad2, text: "x" }, ["Notepad"]); is(!w.ok, `refused: ${bad2 || "(nothing)"}`); }
+    w = await T.writeText({ path: `Documents/${nm}.exe`, text: "x" }, []); is(!w.ok || w.files[0].name.endsWith(".exe.txt"), "never a program", w.files?.[0]?.name); for (const f of [made, `${made.slice(0, -4)}.exe.txt`]) try { fs.unlinkSync(f); } catch { /* fine */ }
+    if (WIN) spawn("taskkill", ["/im", "notepad.exe", "/f"]); await sleep(WIN ? 1500 : 0);
     if (WIN) {
       is(bg.ok(), "Windows calls load"); spawn("notepad.exe", [], { detached: true }); await sleep(5000);
       const src = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } })), n = src.find((s) => /notepad/i.test(s.name)); console.log(src.map((s) => s.name)); const h = bg.hwndOf(n.id), U = require("koffi").load("user32.dll");
