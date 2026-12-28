@@ -36,7 +36,7 @@ app.whenReady().then(async () => {
       move(h, 420, 120, 460, 380, true); look.begin(win, { task: "Write a shopping list", mode: "app", app: "Notepad", hwnd: h }); await sleep(2000); await on("app", true);
       move(h, 380, 200, 520, 300, true); await on("app-moved", true);
       const cover = new BrowserWindow({ title: "Cover", x: 300, y: 260, width: 300, height: 200, backgroundColor: "#ffffff" }); await on("app-covered", false); cover.destroy(); await on("app-uncovered", true);
-      show(h, 6); await sleep(700); is(!look._now().edge.isVisible(), "minimised: border hides"); show(h, 4); front(h, 0, 0, 0, 0, 0, 0x13); await on("app-back", true);
+      show(h, 6); await sleep(700); is(!look._now().edge.isVisible(), "minimised: border hides"); show(h, 4); front(h, -1, 0, 0, 0, 0, 0x13); front(h, -2, 0, 0, 0, 0, 0x13); await on("app-back", true);
       await bg.type(h, "milk"); await sleep(300); await pic("app-typed");
       show(h, 3); await on("app-biggest", true); look.finish("done"); spawn("taskkill", ["/im", "notepad.exe", "/f"]);
     }
