@@ -11,6 +11,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const bg = require("./bg");   // 16 Dec: working in one app in the background (Windows)
+const look = require("./working");   // 28 Dec: the bar, the border and the taskbar button while Jobs works
 let nut = null;
 const loadNut = () => { if (!nut) nut = require("@nut-tree-fork/nut-js"); return nut; };
 
@@ -51,26 +52,13 @@ function learn(prog) {
 }
 let asking = false;
 
-let run = null;   // { task, apps: string[], steps, started, bar, scale, shotW, shotH, onEnd, selfKey, refused, mode, hwnd, src, frame, fx, fy, last }
-
-function bar(win, line) {
-  const d = eScreen.getPrimaryDisplay().workArea;
-  const b = new BrowserWindow({ width: 460, height: 52, x: Math.round(d.x + d.width / 2 - 230), y: d.y + 8, frame: false, resizable: false, movable: true, alwaysOnTop: true,
-    skipTaskbar: true, focusable: false, transparent: false, backgroundColor: "#16181d", show: false, webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, "bar-preload.js") } });
-  b.setAlwaysOnTop(true, "screen-saver");
-  b.setContentProtection(true);   // never in Jobs's screenshots, so it can't be clicked by mistake
-  b.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><html><body style="margin:0;font:600 14px system-ui,Segoe UI,sans-serif;color:#fff;background:#16181d;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;height:52px;-webkit-app-region:drag;user-select:none">
-<span style="width:10px;height:10px;border-radius:50%;background:#ff5a4f;box-shadow:0 0 0 4px rgba(255,90,79,.25)"></span><span style="flex:1">${line ? String(line).replace(/[<>&"]/g, "") : "Jobs is using your computer"}<br><span style="font-weight:400;font-size:12px;opacity:.8">${line ? "Keep working. Press Stop to end it" : "Press Esc or Stop to end it"}</span></span>
-<button onclick="window.bar.stop()" style="-webkit-app-region:no-drag;border:0;border-radius:8px;padding:8px 16px;background:#fff;color:#16181d;font:700 14px system-ui,sans-serif;cursor:pointer">Stop</button></body></html>`));
-  b.once("ready-to-show", () => b.showInactive());
-  return b;
-}
+let run = null;   // { task, apps: string[], steps, started, scale, shotW, shotH, onEnd, selfKey, refused, mode, hwnd, src, frame, fx, fy, last }
 
 function end(reason) {
   if (!run) return;
   const r = run; run = null;
   try { globalShortcut.unregister("Escape"); } catch { /* fine */ }
-  try { r.bar?.destroy(); } catch { /* fine */ }
+  try { look.finish(/^finished\b/i.test(reason || "") ? "done" : "stopped", reason === "Jobs closed."); } catch { /* fine */ }
   try { r.win?.restore(); r.win?.show(); } catch { /* fine */ }
   try { r.win?.webContents.send("jobs:computer-ended", reason || "stopped"); } catch { /* fine */ }
 }
@@ -167,9 +155,9 @@ async function startNow(win, task, apps) {
   const never = "Jobs never opens password managers, banking or payment pages, or system settings, and it asks you here before anything that sends, buys, deletes or agrees to something.";
   const r = canBg
     ? await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 0, cancelId: 2, buttons: ["In the background", "Take over the screen", "Cancel"],
-      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIn the background: Jobs works ${EXPLORER.test(list[0]) ? "with your files" : `inside ${list[0]}`} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA bar at the top of the screen shows it's working, with Stop. ${never}` })
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIn the background: Jobs works ${EXPLORER.test(list[0]) ? "with your files" : `inside ${list[0]}`} without your mouse or keyboard, so you can keep using the computer. If a step needs the whole screen (like a Ctrl shortcut), it asks you first.\n\nTake over the screen: Jobs moves the mouse and types, so don't use the computer meanwhile. Press Esc to stop.\n\nA purple border shows where Jobs is working, and a bar at the top of the screen has Stop. ${never}` })
     : await dialog.showMessageBox(win, { type: "warning", title: "Let Jobs use your computer?", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Let Jobs do it", "Cancel"],
-      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A bar at the top of the screen shows it's working: press Esc or Stop to end it at any time.\n\n${never}` });
+      message: "Let Jobs use your computer for this task?", detail: `${t}\n\nJobs may use: ${list.join(", ")}.${list.some((a) => EXPLORER.test(a) || FINDER.test(a)) ? " It can look in your Desktop, Documents, Downloads, Pictures, Music and Videos folders, and read and rename files there if the task needs it. It asks you again before it copies any file to your Jobs Drive." : ""}\n\nIt will move the mouse and type while it works, so don't use the computer meanwhile. A purple border and a bar at the top of the screen show it's working: press Esc or Stop to end it at any time.\n\n${never}` });
   const background = canBg && r.response === 0, full = canBg ? r.response === 1 : r.response === 0;
   if (!background && !full) return { ok: false, error: "cancelled" };
   if (background) {
@@ -179,15 +167,18 @@ async function startNow(win, task, apps) {
     let found = others.length ? await bgWindow(others) : null;
     if (!found && others.length && !isFiles(list[0])) { try { await frontApp(others); } catch { /* fine */ } await new Promise((res) => setTimeout(res, 1500)); found = await bgWindow(others); }
     if (!found && files) {
-      run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win, "Jobs is working with your files"), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", files: true, last: 0 };
+      run = { task: t, apps: list, steps: 0, started: Date.now(), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", files: true, last: 0 };
+      look.begin(win, { task: t, mode: "files" });
       return { ok: true, mode: "background" };
     }
     if (!found) return { ok: false, error: `Open ${others[0]} first, then try again.` };
     try { bg.restore(found.hwnd); } catch { /* fine */ }
-    run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win, `Jobs is working in ${found.name.slice(0, 40)}`), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", hwnd: found.hwnd, src: found.id, last: 0 };
+    run = { task: t, apps: list, steps: 0, started: Date.now(), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "bg", hwnd: found.hwnd, src: found.id, last: 0 };
+    look.begin(win, { task: t, mode: "app", app: found.name.slice(0, 40), hwnd: found.hwnd });
     return { ok: true, mode: "background" };
   }
-  run = { task: t, apps: list, steps: 0, started: Date.now(), bar: bar(win), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "full" };
+  run = { task: t, apps: list, steps: 0, started: Date.now(), win, scale: 1, shotW: 0, shotH: 0, selfKey: false, refused: 0, mode: "full" };
+  look.begin(win, { task: t, mode: "full" });
   await goFull(list);
   return { ok: true };
 }
@@ -211,13 +202,14 @@ async function bgWindow(list) {
 }
 // a step background mode can't do: ask, and if they agree, take over the screen for the rest of the task
 async function needFull(what) {
+  look.state("needs");
   const r = await dialog.showMessageBox({ type: "question", title: "Jobs is asking", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Yes, take over the screen", "No, stay in the background"],
     message: `To ${what}, Jobs needs to take over the screen. Is that OK?`, detail: `Task: ${run?.task || ""}\n\nJobs will move the mouse and type for the rest of this task, so don't use the computer meanwhile. Press Esc to stop it.` });
   if (!run) return { ok: false, error: "Jobs isn't using the computer any more.", stopped: true };
+  if (r.response !== 0) look.state("working");
   if (r.response !== 0) return { ok: false, error: "The person kept Jobs in the background, so that step can't be done here. Do it another way (for example with the app's menus or buttons), or finish and say what's left." };
   run.mode = "full"; run.files = false;
-  try { run.bar?.destroy(); } catch { /* fine */ }
-  run.bar = bar(run.win);
+  look.begin(run.win, { task: run.task, mode: "full" });
   await goFull(run.apps);
   return { ok: false, error: "Jobs now has the whole screen for the rest of this task. Take a new screenshot first: from now on screenshots and coordinates cover the whole screen." };
 }
@@ -560,9 +552,9 @@ async function bgAct(name, i, confirmed) {
 
 async function confirm(win, question, detail = "") {
   if (!run) return false;
-  run.bar?.hide();
+  const me = run; look.state("needs");
   const r = await dialog.showMessageBox({ type: "question", title: "Jobs is asking", noLink: true, defaultId: 1, cancelId: 1, buttons: ["Yes, go ahead", "No"], message: String(question || "Go ahead?").slice(0, 300), detail: `${detail ? `${detail}\n\n` : ""}Task: ${run.task}` });
-  run?.bar?.showInactive();
+  if (run === me) look.state("working");
   return r.response === 0;
 }
 
