@@ -543,7 +543,7 @@ async function bgAct(name, i, confirmed) {
   }
   if (name === "key") {
     const txt = String(i.text || "");
-    if (/^(ctrl|control)\+a$/i.test(txt.trim()) && bg.selectAll(run.hwnd)) { await new Promise((r) => setTimeout(r, 60)); return { ok: true, text: "OK" }; }   // 28 Dec: no need to ask for the whole screen just to select the text
+    if (/^(ctrl|control)\+a$/i.test(txt.trim()) && bg.selectAll(run.hwnd, false, run.last)) { await new Promise((r) => setTimeout(r, 60)); return { ok: true, text: "OK" }; }   // 28 Dec: no need to ask for the whole screen just to select the text
     if (bg.vkOf(txt) === null) return needFull(`press ${txt}`);
     if (FINAL_KEYS.test(txt) && !confirmed && /(mail|outlook|gmail|message|whatsapp|teams|slack)/i.test(title)) return { ok: false, needConfirm: `Press Enter in "${title.slice(0, 60)}"? That may send something.` };
     const times = Math.min(30, Math.max(1, Number(i.repeat) || 1));

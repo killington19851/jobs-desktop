@@ -41,10 +41,12 @@ app.whenReady().then(async () => {
       // typing in the background: one Enter is one new line, and Ctrl+A picks everything
       const EC = U.func("intptr __stdcall FindWindowExW(intptr p, intptr a, str16 c, str16 t)"), G = U.func("SendMessageW", "intptr", ["intptr", "uint32", "uintptr", require("koffi").out(require("koffi").pointer("uint16"))]);
       const read = () => { const b = new Uint16Array(500), e = EC(h, 0, "Edit", null), n = Number(G(e, 0x000d, 500, b)); return String.fromCharCode(...b.slice(0, n)); };
-      is(bg.selectAll(h), "Ctrl+A works in Notepad"); await sleep(200);
-      await bg.type(h, "Shopping\nmilk"); bg.key(h, "return"); await sleep(50); await bg.type(h, "eggs"); await sleep(500); is(read() === "Shopping\r\nmilk\r\neggs", "one Enter, one new line", JSON.stringify(read()));
-      bg.key(h, "backspace"); await sleep(300); is(read().endsWith("egg"), "one Backspace, one letter", JSON.stringify(read()));
-      is(!bg.selectAll(h, true), "a page of text isn't a one-line box");
+      const f0 = bg.frame(h), last = (await bg.click(h, f0.x + 200, f0.y + 150, "left")).h; await sleep(300);
+      is(bg.program(last)?.cls === "Edit", "a click lands in the page", bg.program(last)?.cls);
+      await bg.type(h, "Old words", last); await sleep(200); is(bg.selectAll(h, false, last), "Ctrl+A works in Notepad"); await sleep(200);
+      await bg.type(h, "Shopping\nmilk", last); bg.key(h, "return", last); await sleep(50); await bg.type(h, "eggs", last); await sleep(500); is(read() === "Shopping\r\nmilk\r\neggs", "one Enter, one new line", JSON.stringify(read()));
+      bg.key(h, "backspace", last); await sleep(300); is(read().endsWith("egg"), "one Backspace, one letter", JSON.stringify(read()));
+      is(!bg.selectAll(h, true, last), "a page of text isn't a one-line box");
       show(h, 3); await on("app-biggest", true); look.finish("done"); spawn("taskkill", ["/im", "notepad.exe", "/f"]);
     }
   } catch (e) { bad++; console.log("FAIL", e.stack); }
