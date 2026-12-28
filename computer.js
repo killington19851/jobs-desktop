@@ -307,7 +307,8 @@ async function writeText(i) {
   const app = run.apps.find((a) => a.toLowerCase() === clean(i.app).toLowerCase());
   if (app && !NEVER.test(app) && !EXPLORER.test(app) && !FINDER.test(app)) {
     if (!shortcuts.size) { try { await apps(); } catch { /* fine */ } }
-    const exe = exeOf(app);
+    // Windows 11's Notepad comes from the Store, with no shortcut to read; Windows' own notepad.exe opens it
+    const exe = exeOf(app) || (process.platform === "win32" && /^notepad$/i.test(app) ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "notepad.exe") : "");
     if (exe) try { require("child_process").spawn(exe, [full], { detached: true, stdio: "ignore" }).on("error", () => {}).unref(); shown_ = ` It's open in ${app} for them to see.`; } catch { /* saved all the same */ }
     if (!shown_) shown_ = ` It couldn't be opened in ${app}, but it's saved.`;
   }
