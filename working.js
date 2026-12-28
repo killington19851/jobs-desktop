@@ -11,6 +11,9 @@ const bg = require("./bg");
 const LINE = { working: "#6B4EFF", needs: "#F5C84C", done: "#3DBE7B", stopped: "#9AA0AC" };
 const protect = !process.env.JOBS_TEST_SHOW;   // only the border's own test turns this off, to take a picture of it
 
+// show a window without taking the keyboard, and keep it out of Jobs' screenshots so it can't be clicked by mistake. Windows
+// forgets that when it's asked before the window is on screen (found 28 Dec: the bar had been in Jobs' pictures), so ask after.
+function up(w) { w.showInactive(); if (protect) w.setContentProtection(true); }
 let now = null;   // { win, task, mode: full | app | files, app, hwnd, bar, edge, timer, state }
 const page = (body, script) => "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><html lang="en"><head><title>Jobs</title></head>${body}${script ? `<script>${script}</script>` : ""}</html>`);
 
@@ -26,7 +29,6 @@ function makeBar() {
   const b = new BrowserWindow({ title: "Jobs", width: 460, height: 52, x: Math.round(d.x + d.width / 2 - 230), y: d.y + 8, frame: false, resizable: false, movable: true, alwaysOnTop: true,
     skipTaskbar: true, focusable: false, transparent: false, backgroundColor: "#15112E", show: false, webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, "bar-preload.js") } });
   b.setAlwaysOnTop(true, "screen-saver", 1);   // over the border
-  if (protect) b.setContentProtection(true);   // never in Jobs's screenshots, so it can't be clicked by mistake
   b.loadURL(page(`<body style="margin:0;font:600 14px system-ui,Segoe UI,sans-serif;color:#fff;background:#15112E;display:flex;align-items:center;gap:12px;padding:0 10px 0 16px;height:52px;box-sizing:border-box;-webkit-app-region:drag;user-select:none">
 <span id="dot" style="flex:none;width:10px;height:10px;border-radius:50%"></span><span role="status" style="flex:1;min-width:0"><span id="a" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span id="b" style="display:block;font-weight:400;font-size:12px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></span>
 <button id="stop" style="flex:none;-webkit-app-region:no-drag;border:0;border-radius:8px;padding:8px 16px;background:#fff;color:#15112E;font:700 14px system-ui,sans-serif;cursor:pointer">Stop</button></body>`,
@@ -39,7 +41,6 @@ function makeEdge() {
   const e = new BrowserWindow({ title: "Jobs", x: d.x, y: d.y, width: d.width, height: d.height - 1, enableLargerThanScreen: true, frame: false, transparent: true, hasShadow: false, thickFrame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
     focusable: false, skipTaskbar: true, show: false, ...(process.platform === "win32" ? { type: "toolbar" } : {}), webPreferences: { contextIsolation: true, sandbox: true } });
   e.setIgnoreMouseEvents(true);
-  if (protect) e.setContentProtection(true);
   e.loadURL(page(`<body style="margin:0;height:100vh;box-sizing:border-box;border:4px solid ${LINE.working};box-shadow:inset 0 0 18px rgba(107,78,255,.6);background:transparent;overflow:hidden"></body>`));
   if (now.mode === "full") e.setAlwaysOnTop(true, "screen-saver");
   return e;
@@ -51,7 +52,7 @@ function follow() {
     if (r.state !== "working" || !bg.alive(r.hwnd) || !bg.seen(r.hwnd)) { if (e.isVisible()) e.hide(); return; }
     const f = bg.frame(r.hwnd), key = `${f.x},${f.y},${f.w},${f.h}`;
     if (key !== r.at) { r.at = key; e.setBounds(eScreen.screenToDipRect(null, { x: f.x, y: f.y, width: f.w, height: f.h })); }
-    if (!e.isVisible()) e.showInactive();
+    if (!e.isVisible()) up(e);
     bg.above(Number(e.getNativeWindowHandle().readBigUInt64LE()), r.hwnd);
   } catch { try { e.hide(); } catch { /* fine */ } }   // no border is better than one in the wrong place
 }
@@ -65,8 +66,8 @@ function taskbar(state) {
 function paint() {
   const r = now; if (!r) return;
   const [a, b] = words(r.state), on = r.state === "working" || r.state === "needs";
-  if (r.barReady && !r.bar.isDestroyed()) r.bar.webContents.executeJavaScript(`say(${JSON.stringify(a)},${JSON.stringify(b)},${JSON.stringify(LINE[r.state])},${on})`).then(() => { if (!r.bar.isDestroyed() && !r.bar.isVisible()) r.bar.showInactive(); }).catch(() => {});
-  if (r.edgeReady && r.mode === "full" && !r.edge.isDestroyed()) { if (r.state === "working") { r.edge.showInactive(); if (!r.bar.isDestroyed() && r.bar.isVisible()) r.bar.moveTop(); } else r.edge.hide(); }
+  if (r.barReady && !r.bar.isDestroyed()) r.bar.webContents.executeJavaScript(`say(${JSON.stringify(a)},${JSON.stringify(b)},${JSON.stringify(LINE[r.state])},${on})`).then(() => { if (r.bar.isDestroyed()) return; if (!r.bar.isVisible()) up(r.bar); r.bar.moveTop(); }).catch(() => {});
+  if (r.edgeReady && r.mode === "full" && !r.edge.isDestroyed()) { if (r.state === "working") { up(r.edge); if (!r.bar.isDestroyed() && r.bar.isVisible()) r.bar.moveTop(); } else r.edge.hide(); }
   follow(); taskbar(r.state);
 }
 function drop(r) {
